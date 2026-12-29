@@ -567,7 +567,9 @@ Section resumeStatus(Snapshot &s)
     } else if (!a.pages || !device || (exact.isEmpty() && unknownFile)
                || missingSource || !kernelOffsetKnown || !s.storageIssues.isEmpty()) {
         a.role = i18n("Unverified");
-        status.add(a.role, i18n("Check device identity, configuration access and the physical mapping."));
+        status.add(a.role, !a.pages && a.file && !a.mapError.isEmpty()
+            ? i18n("The kernel reports the resume settings. The file location could not be checked (%1).", a.mapError)
+            : i18n("Check device identity, configuration access and the physical mapping."));
     } else if (exact.isEmpty()) {
         a.role = i18n("Offset mismatch");
         const bool hiddenOffset = !offsets.isEmpty() && !shown.contains("resume_offset=" + offset);

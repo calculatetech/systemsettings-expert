@@ -4,6 +4,7 @@
 #include "sleep.h"
 #include <KLocalizedString>
 #include <QRegularExpression>
+#include <algorithm>
 
 namespace Sleep {
 QString bootConfig(const QString &path, const QString &uuid, quint64 pages)
@@ -30,6 +31,23 @@ QString sleepConfig(bool enabled, int minutes, const QString &mode)
                     : "\nAllowSuspendThenHibernate=no";
     if (!mode.isEmpty())
         text += "\nHibernateMode=" + mode;
+    return text;
+}
+
+// A policy-only change must never claim ownership of the boot target.
+QString policyConfig(bool enabled, int minutes, const QString &mode)
+{
+    auto text = sleepConfig(enabled, std::max(0, minutes), {});
+    if (minutes == -1) {
+        if (enabled)
+            text.replace("AllowSuspendThenHibernate=no", "AllowSuspendThenHibernate=yes");
+        else
+            text += "\n# Automatic delay";
+    }
+    text.replace("# Plasma System Extensions", "# Plasma System Extensions sleep policy");
+    text += "\nHibernateMode=" + mode;
+    if (!enabled)
+        text.replace("AllowSuspendThenHibernate=yes", "AllowSuspendThenHibernate=no");
     return text;
 }
 
@@ -75,5 +93,155 @@ QVariantMap settings(const Evidence &e)
             {"enabled", enabled}, {"path", path}, {"uuid", uuid}, {"offset", QString::number(pages)},
             {"modeAvailable", mode.isEmpty() || e.sleepModes.contains(mode)},
             {"minutes", minutes}, {"mode", mode}, {"modes", e.sleepModes}, {"error", error}, {"pending", pending}};
+}
+
+QString policyBlock(const Evidence &e)
+{
+    auto lines = e.sleepPolicy.split('\n');
+    lines.removeIf([](const QString &line) { return line.startsWith('#'); });
+    return "# " + policy + "\n" + lines.join('\n');
+}
+
+static QMap<QString, QString> sleepOptions(const QString &text, QString &warning)
+{
+    // cat-config emits files in load order. Only [Sleep] controls these options.
+    QMap<QString, QString> options;
+    bool inSleep = false;
+    QString pending;
+    for (const auto &raw : text.split('\n')) {
+        if (raw.startsWith("# /"))
+            pending.clear();
+        pending += raw;
+        auto end = pending.size();
+        while (end && pending.at(end - 1) == '\\')
+            --end;
+        if ((pending.size() - end) % 2) {
+            pending.back() = ' ';
+            continue;
+        }
+        const auto line = pending.trimmed();
+        pending.clear();
+        // --tldr strips ordinary comments and leaves the filename before each drop-in.
+        if (line.startsWith("# /") || line.startsWith('['))
+            inSleep = line == "[Sleep]";
+        else if (inSleep && line.contains('=') && !line.startsWith('#') && !line.startsWith(';')) {
+            const auto key = line.section('=', 0, 0).trimmed();
+            const auto value = line.section('=', 1).trimmed();
+            if (key == "AllowHibernation" || key == "AllowSuspendThenHibernate" || key == "AllowSuspend") {
+                const auto flag = value.toLower();
+                if (flag.isEmpty())
+                    options.remove(key);
+                else if (flag == "no" || flag == "false" || flag == "0" || flag == "off")
+                    options[key] = "no";
+                else if (flag == "yes" || flag == "true" || flag == "1" || flag == "on")
+                    options[key] = "yes";
+                else
+                    warning = i18n("Check existing systemd sleep overrides before changing policy.");
+            } else if (key == "HibernateMode" || key == "HibernateDelaySec") {
+                options[key] = value;
+            }
+        }
+    }
+    return options;
+}
+
+static QVariantMap effectivePolicy(const Evidence &e, QVariantMap result)
+{
+    QString warning;
+    const auto options = sleepOptions(e.systemSleep.text, warning);
+    result["warning"] = warning;
+    const bool enabled = options.value("AllowHibernation") != "no";
+    const auto mode = options.value("HibernateMode").simplified();
+    auto modes = e.sleepModes;
+    const auto order = mode.split(' ', Qt::SkipEmptyParts);
+    if (order.size() > 1 && std::ranges::all_of(order, [&](const auto &item) { return e.sleepModes.contains(item); }))
+        modes << mode;
+    result["modes"] = modes;
+    const auto delay = options.value("HibernateDelaySec");
+    auto inherited = e.systemSleep.text;
+    if (!e.sleepPolicy.isEmpty())
+        inherited.remove(policyBlock(e));
+    result["automaticDelay"] = result["policyOnly"].toBool() && sleepOptions(inherited, warning).value("HibernateDelaySec").isEmpty();
+    const bool suspendFirst = options.contains("AllowSuspendThenHibernate") ? options.value("AllowSuspendThenHibernate") == "yes"
+        : enabled && options.value("AllowSuspend") != "no";
+    result["suspendFirst"] = suspendFirst;
+    // Zero disables suspend first. Minus one keeps systemd's automatic wake-up time.
+    const bool inheritedDelay = !options.contains("AllowSuspendThenHibernate") && options.value("AllowSuspend") != "no"
+        && !delay.isEmpty();
+    const bool delayed = suspendFirst || (!enabled && (inheritedDelay || e.sleepPolicy.contains("HibernateDelaySec=")
+                                                       || e.sleepPolicy.contains("# Automatic delay")));
+    const int minutes = !delayed ? 0 : delay.isEmpty() ? -1 : Probe::delayMinutes(delay);
+    result["enabled"] = enabled;
+    result["minutes"] = minutes;
+    result["mode"] = mode;
+    result["modeAvailable"] = mode.isEmpty() || modes.contains(mode);
+    if (delayed && !minutes)
+        result["invalidDelay"] = i18n("Choose a delay in whole minutes before applying sleep settings.");
+    if (!result["policyOnly"].toBool())
+        return result;
+    result["error"] = e.systemSleep.error;
+    // A policy without a fixed delay inherits changes from earlier drop-ins.
+    const int savedMinutes = delayed && !e.sleepPolicy.contains("HibernateDelaySec=") ? -1 : minutes;
+    if (!e.sleepPolicy.isNull() && (e.sleepPolicy != policyConfig(enabled, savedMinutes, mode)
+        || !e.systemSleep.text.contains(policyBlock(e))))
+        result["error"] = i18n("The managed boot or sleep files have changed. Check them before applying settings.");
+    return result;
+}
+
+QVariantMap settings(const Snapshot &s)
+{
+    const auto &e = s.evidence;
+    auto result = settings(e);
+    if (!e.systemSleep.error.isEmpty()) {
+        result["error"] = e.systemSleep.error;
+        result["unknown"] = true;
+        result["enabled"] = false;
+        result["minutes"] = 0;
+        result["mode"] = QString();
+        return result;
+    }
+    if (!e.sleepGrub.isNull() || !e.sleepInit.isNull()) {
+        // Keep boot ownership, integrity errors and pending restart independent of sleep overrides.
+        if (result["enabled"].toBool() && !e.systemSleep.text.isEmpty())
+            return effectivePolicy(e, result);
+        return result;
+    }
+
+    if (e.resume.text == "0:0" && e.resume.error.isEmpty())
+        return result;
+    result["policyOnly"] = true;
+    result["error"] = i18n("Cannot verify the current resume target. Refresh and try again.");
+    const auto *device = s.resolve(e.resume.text);
+    if (!device || !e.resume.error.isEmpty() || !e.offset.error.isEmpty()
+        || !e.commandLine.error.isEmpty() || !s.activityKnown)
+        return result;
+    bool valid = false;
+    const auto offset = e.offset.text.toULongLong(&valid);
+    const auto args = liveArguments(e);
+    for (const auto &arg : args) {
+        if (arg.startsWith("resume=") && s.resolve(arg.mid(7)) == device)
+            continue;
+        if (arg == "resume_offset=" + QString::number(offset))
+            continue;
+        valid = false;
+    }
+    const Swap *target = nullptr;
+    for (const auto &area : s.swaps) {
+        if (!area.active || area.device != device || s.volatileSwap(area) || area.file != (offset != 0)
+            || (area.pages && *area.pages != offset))
+            continue;
+        if (target) {
+            valid = false;
+            break;
+        }
+        target = &area;
+    }
+    if (!target || !valid)
+        return result;
+    result["path"] = target->path;
+    result["uuid"] = device->uuid;
+    result["offset"] = QString::number(offset);
+
+    return effectivePolicy(e, result);
 }
 }

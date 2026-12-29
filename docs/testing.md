@@ -57,6 +57,16 @@ Use a disposable Debian 13 guest with GRUB, initramfs-tools and systemd. Keep a 
 
 If a rebuild fails, check that the original file and settings are back. If recovery is incomplete, do not restart. Have an administrator inspect `pending` in the recovery directory below. It lists boot configuration paths and their backup copies. A dash records a previously absent file. The sibling file ending in `.replacement` can hold the original swap. Check both files against active swap and the configured offset before recovery.
 
+### Existing system settings
+
+Use **Refresh** after making a change outside System Settings. Compare the overview switch with `swapon --show`, including zram. Switch to Advanced to see the selected area. For a single supported swap entry in `/etc/fstab` with an invalid or repeated priority, select the replacement checkbox and set the priority. Apply and check that comments and unrelated entries survive.
+
+On a machine with an existing static resume device, compare the Hibernation switch and selected storage with `/sys/power/resume`, `/sys/power/resume_offset`, the active swap areas and [systemd sleep settings](https://manpages.debian.org/trixie/systemd/systemd-sleep.conf.5.en.html). A delay of 7200 seconds should show 120 minutes. Check Reset before applying changes. A protected swap file may need administrator authorization for its physical offset check.
+
+For an existing target configured outside the page, Apply uses a systemd sleep override. It leaves the boot loader, initial RAM disk and swap in place. Disabling hibernation this way keeps the resume arguments for later use. Confirm the effective settings with `systemd-analyze cat-config systemd/sleep.conf`. If a later file overrides a change, the helper restores the previous settings. Changing targets or repairing the boot files in this case requires a separate boot configuration change. An offset alone cannot identify a target.
+
+Disk Encryption and Trusted Platform Module still provide inspection only. Check that refreshing picks up a changed mapping or device access permission.
+
 ### Secure Boot and kernel lockdown
 
 Compare the page with `mokutil --sb-state` if available, `cat /sys/kernel/security/lockdown` and `cat /sys/power/state`. Brackets identify the active lockdown mode. Firmware status can be unknown when the machine did not boot with UEFI or the variables are inaccessible. The page uses the kernel’s actual `disk` capability to decide whether to offer hibernation.

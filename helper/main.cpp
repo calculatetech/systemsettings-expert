@@ -147,6 +147,24 @@ public:
         return matches(unpack.path() + "/main" + conf, init) || matches(unpack.path() + conf, init);
     }
 
+    bool writePolicy(bool enabled, int minutes, const QString &mode)
+    {
+        const auto data = Sleep::policyConfig(enabled, minutes, mode).toUtf8() + '\n';
+        if (!matches(Sleep::policy, data)) {
+            const auto dir = "/etc/systemd/sleep.conf.d";
+            if ((!QFileInfo::exists(dir) && (mkdir(dir, 0755) || chmod(dir, 0755))) || !save(Sleep::policy)
+                || !replace(Sleep::policy, data) || chmod(QFile::encodeName(Sleep::policy), 0644)
+                || !matches(Sleep::policy, data))
+                return false;
+        }
+        Snapshot fresh;
+        scan(fresh, Probe());
+        const auto applied = Sleep::settings(fresh);
+        return applied["policyOnly"].toBool() && applied["error"].toString().isEmpty()
+            && applied["enabled"] == enabled && applied["suspendFirst"] == (enabled && minutes != 0)
+            && applied["minutes"] == minutes && applied["mode"] == mode;
+    }
+
     bool write(const Target &target, int minutes, const QString &mode)
     {
         const bool enable = !target.path.isEmpty();
@@ -229,7 +247,7 @@ public:
 };
 
 QString execute(const Setup &setup, const Target &target, int size, bool active, bool boot, int priority, int bootPriority, int zswap,
-                int minutes = -1, const QString &mode = {})
+                int minutes = -2, const QString &mode = {})
 {
     const bool resize = size && !target.create;
     const bool restart = target.active && (!active || resize || target.priority != priority);
@@ -326,7 +344,14 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         }
         if (!matches(table, updated))
             return false;
-        if (minutes >= 0) {
+        if (minutes >= -1) {
+            const auto policy = setup.view["hibernation"].toMap();
+            if (policy["policyOnly"].toBool()) {
+                if (target.path.isEmpty())
+                    return bootUpdate.writePolicy(false, policy["minutes"].toInt(),
+                                                  policy["modeAvailable"].toBool() ? policy["mode"].toString() : QString());
+                return bootUpdate.writePolicy(true, minutes, mode);
+            }
             auto selected = target;
             if (target.create) {
                 Snapshot fresh;
@@ -472,6 +497,8 @@ public Q_SLOTS:
         bool create = false;
         for (const auto &t : setup.targets)
             create |= t.create && t.stamp == area;
+        if (create && setup.view["hibernation"].toMap()["policyOnly"].toBool())
+            return i18n("Cannot verify the current resume target. Refresh and try again.");
         if (create) {
             if (!allowed("create"))
                 return {};
@@ -483,10 +510,20 @@ public Q_SLOTS:
         if (!area.isEmpty() && !policy["supported"].toBool())
             return policy["reason"].toString();
         if (stamp != policy["stamp"].toString() || !policy["error"].toString().isEmpty()
-            || minutes < 0 || minutes > 1440 || (minutes > 0 && !policy["suspend"].toBool())
+            || minutes < (policy["policyOnly"].toBool() ? -1 : 0) || minutes > 1440
+            || (minutes != 0 && !policy["suspend"].toBool())
             || (!mode.isEmpty() && !policy["modes"].toStringList().contains(mode))
             || !connection().interface()->isServiceRegistered(message().service()).value())
             return i18n("Cannot verify boot or sleep settings. Refresh and review the new settings.");
+        if (policy["policyOnly"].toBool() && !area.isEmpty()) {
+            const auto current = snapshot.swaps.value(policy["path"].toString());
+            if (create || !current.active || !current.pages || QString::number(*current.pages) != policy["offset"])
+                return i18n("Cannot verify the current resume target. Refresh and try again.");
+            for (const auto &t : setup.targets)
+                if (t.stamp == area && t.path == current.path && t.eligible && t.uuid == policy["uuid"])
+                    return execute(setup, t, 0, true, true, t.priority, t.bootPriority, setup.compression, minutes, mode);
+            return i18n("Cannot verify the current resume target. Refresh and try again.");
+        }
         if (area.isEmpty() && policy["enabled"].toBool() && !minutes && mode.isEmpty())
             return execute(setup, {}, 0, false, false, -1, -1, setup.compression, 0, {});
         for (const auto &t : setup.targets) {

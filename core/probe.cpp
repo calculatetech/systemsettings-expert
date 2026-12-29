@@ -267,9 +267,12 @@ Evidence Probe::collect() const
     bootLines.removeIf([](const QString &line) { return line.trimmed().startsWith('#'); });
     if (bootLines.join('\n').contains(overrideArgs))
         e.sleepError = i18n("An administrator sets resume arguments outside this page. Check the boot configuration.");
-    const auto config = run("/usr/bin/systemd-analyze", {"cat-config", "systemd/sleep.conf"});
+    e.systemSleep = run("/usr/bin/systemd-analyze", {"cat-config", "--tldr", "systemd/sleep.conf"});
+    const auto &config = e.systemSleep;
+    if (QFileInfo(Sleep::policy).isSymLink() || (QFileInfo::exists(Sleep::policy) && e.sleepPolicy.isNull()))
+        e.systemSleep.error = i18n("Cannot verify the managed sleep settings.");
     auto other = config.text;
-    const auto managed = "# " + Sleep::policy + "\n" + e.sleepPolicy;
+    const auto managed = Sleep::policyBlock(e);
     if (!e.sleepPolicy.isEmpty() && other.contains(managed))
         other.remove(other.indexOf(managed), managed.size());
     static const QRegularExpression sleepOverride(R"((?:^|\n)\s*(?:AllowHibernation|AllowSuspendThenHibernate|HibernateMode|HibernateDelaySec)\s*=)");
@@ -302,6 +305,16 @@ Evidence Probe::collect() const
         e.logind.error = reply.error().type() == QDBusError::AccessDenied
             ? i18n("Permission denied") : i18n("Cannot contact systemd-logind");
     return e;
+}
+
+int Probe::delayMinutes(const QString &duration)
+{
+    const auto output = run("/usr/bin/systemd-analyze", {"timespan", "--", duration});
+    static const QRegularExpression usec(R"(\n\s*us:\s*([0-9]+)\s*\n)");
+    bool ok;
+    const auto value = usec.match(output.text).captured(1).toULongLong(&ok);
+    constexpr quint64 minute = 60000000;
+    return ok && value > 0 && value <= 1440 * minute && value % minute == 0 ? int(value / minute) : 0;
 }
 
 Mapping Probe::mapFile(const QString &path) const

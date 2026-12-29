@@ -864,3 +864,24 @@ msgstr "Energieverwaltung öffnen"
 
 msgid "Sleep is unavailable. Clear the suspend option to use hibernation alone."
 msgstr "Der Bereitschaftsmodus ist nicht verfügbar. Deaktivieren Sie diese Option, um nur den Ruhezustand zu verwenden."
+
+msgid "Choose a delay in whole minutes before applying sleep settings."
+msgstr "Wählen Sie eine Verzögerung in ganzen Minuten, bevor Sie die Einstellungen übernehmen."
+
+msgid "Apply changes the sleep settings and keeps the current swap and boot configuration."
+msgstr "Beim Anwenden ändern sich die Energieeinstellungen. Die aktuellen Auslagerungs- und Starteinstellungen bleiben erhalten."
+
+msgid "Replace the invalid startup priority with the selected priority"
+msgstr "Ungültige Startpriorität durch die gewählte Priorität ersetzen"
+
+msgid "Correct the invalid swap priority before applying changes."
+msgstr "Korrigieren Sie die ungültige Auslagerungspriorität, bevor Sie die Änderungen übernehmen."
+
+msgid "The kernel reports the resume settings. The file location could not be checked (%1)."
+msgstr "Der Kernel meldet die Einstellungen zur Wiederaufnahme. Die Position der Datei konnte nicht geprüft werden (%1)."
+
+msgid "Automatic"
+msgstr "Automatisch"
+
+msgid "Check the current resume target %1 in Virtual Memory. It must be supported, active at startup and large enough for RAM."
+msgstr "Prüfen Sie das aktuelle Ziel für die Wiederaufnahme %1 unter „Virtueller Speicher“. Es muss unterstützt werden, beim Start aktiv sein und genügend Platz für den Arbeitsspeicher bieten."

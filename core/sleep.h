@@ -11,6 +11,9 @@ inline const QString policy = "/etc/systemd/sleep.conf.d/90-plasma.conf";
 QString bootConfig(const QString &path, const QString &uuid, quint64 pages);
 QString initConfig(const QString &uuid);
 QString sleepConfig(bool enabled, int minutes, const QString &mode);
+QString policyBlock(const Evidence &e);
+QString policyConfig(bool enabled, int minutes, const QString &mode);
+QVariantMap settings(const Snapshot &s);
 QStringList liveArguments(const Evidence &e);
 QVariantMap settings(const Evidence &e);
 }

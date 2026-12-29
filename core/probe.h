@@ -34,6 +34,7 @@ struct Evidence {
     QList<Tpm> tpms;
     QString tpmError;
     QString sleepGrub, sleepInit, sleepPolicy, sleepError;
+    Reading systemSleep;
     QStringList sleepModes;
     QString rootFs, rootIdentity, newPath, fileIssue;
     qint64 freeBytes = -1;
@@ -55,6 +56,7 @@ class Probe
 public:
     virtual ~Probe() = default;
     static Evidence activity();
+    static int delayMinutes(const QString &duration);
     virtual Evidence collect() const;
     virtual Mapping mapFile(const QString &path) const;
 };

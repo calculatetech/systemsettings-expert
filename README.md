@@ -11,6 +11,12 @@
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
 
+## Already set up your computer?
+
+Choose **Refresh** to see changes made by your distribution, another tool or a terminal. Virtual Memory shows whether any swap is active. Advanced shows the selected area. If a startup priority is invalid, you can replace it without recreating the swap area.
+
+Hibernation recognizes a running system with a matching resume device and active disk swap. You can change the switch, delay and mode while keeping an existing boot target. The page checks the current file location before enabling hibernation. If it cannot identify the target safely, check the details below the controls.
+
 ## Why is hibernation unavailable?
 
 Open **Hibernation** to check Secure Boot, kernel lockdown and the sleep states your kernel offers. Secure Boot alone does not tell you whether hibernation works. If lockdown blocks it, a larger swap file will not help. Open **Power Management** to choose Sleep for short breaks. Save your work and shut down before the battery runs out.

@@ -94,8 +94,10 @@ bool readBoot(Target &t, const Swap &area, const QByteArray &table)
         else if (opt.startsWith("pri=")) {
             bool ok;
             t.bootPriority = opt.mid(4).toInt(&ok);
-            if (seen || !ok || t.bootPriority < -1 || t.bootPriority > 32767)
-                return false;
+            if (seen || !ok || t.bootPriority < -1 || t.bootPriority > 32767) {
+                t.invalidPriority = true;
+                t.bootPriority = -1;
+            }
             seen = true;
         } else if (opt != "defaults" && opt != "sw" && opt != "nofail")
             return false;
@@ -194,14 +196,14 @@ Setup swapSetup(const Snapshot &s)
         }
     }
     QVariantList choices, methods;
-    auto sleep = Sleep::settings(e);
-    if (sleep["enabled"].toBool()) {
+    auto sleep = Sleep::settings(s);
+    if (!sleep["uuid"].toString().isEmpty()) {
         const auto *device = s.resolve("UUID=" + sleep["uuid"].toString());
         if (!device || device->number != e.resume.text || sleep["offset"].toString() != e.offset.text
             || !e.resume.error.isEmpty() || !e.offset.error.isEmpty())
             sleep["pending"] = true;
     }
-    context += '\0' + e.sleepPolicy.toUtf8() + '\0' + e.sleepInit.toUtf8() + '\0' + QByteArray::number(gib);
+    context += '\0' + e.systemSleep.text.toUtf8() + '\0' + e.sleepPolicy.toUtf8() + '\0' + e.sleepInit.toUtf8() + '\0' + QByteArray::number(gib);
     sleep["stamp"] = QString::fromLatin1(QCryptographicHash::hash(context, QCryptographicHash::Sha256).toHex());
     auto add = [&](Target t, const QString &id, const QString &label) {
         const auto binding = QByteArray::number(t.line) + ':' + QByteArray::number(t.boot) + ':'
@@ -210,7 +212,7 @@ Setup swapSetup(const Snapshot &s)
         t.stamp = QString::fromLatin1(QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex());
         t.protectedResume = resume && !t.create;
         const QVariantMap choice{{"label", label}, {"path", t.path}, {"stamp", t.stamp}, {"create", t.create}, {"file", t.number.isEmpty()},
-                                 {"size", t.size}, {"repairable", t.repairable}, {"eligible", t.eligible}, {"uuid", t.uuid},
+                                 {"invalidPriority", t.invalidPriority}, {"size", t.size}, {"repairable", t.repairable}, {"eligible", t.eligible}, {"uuid", t.uuid},
                                  {"active", t.active}, {"boot", t.boot}, {"configured", t.line >= 0}, {"priority", t.priority},
                                  {"bootPriority", t.bootPriority}, {"guarded", t.protectedResume}, {"headroom", canStopSwap(result.available, t.used)}};
         result.targets << t;
@@ -266,11 +268,11 @@ Setup swapSetup(const Snapshot &s)
         if (disk)
             t.uuid = a.device->uuid;
         const bool supportedFile = a.filesystem == "ext4" || a.filesystem == "btrfs";
-        t.eligible = disk && a.active && t.boot && a.size >= ram && (!a.file || supportedFile);
-        if (a.file && supportedFile && a.active && a.path == e.newPath && a.filesystem == e.rootFs && disk
+        t.eligible = !t.invalidPriority && disk && a.active && t.boot && a.size >= ram && (!a.file || supportedFile);
+        if (!t.invalidPriority && a.file && supportedFile && a.active && a.path == e.newPath && a.filesystem == e.rootFs && disk
             && a.size > 0 && a.size < (65536LL << 30) && QFileInfo(a.path).size() == ((a.size / GiB + 1) * GiB)) {
             t.size = int(a.size / GiB + 1);
-            t.repairable = t.boot && sleep["enabled"].toBool() && sleep["path"] == t.path && sleep["uuid"] == t.uuid
+            t.repairable = !sleep["policyOnly"].toBool() && t.boot && sleep["enabled"].toBool() && sleep["path"] == t.path && sleep["uuid"] == t.uuid
                 && (!sleep["minutes"].toInt() || sleep["suspend"].toBool())
                 && sleep["supported"].toBool() && sleep["modeAvailable"].toBool() && sleep["error"].toString().isEmpty();
         }
@@ -319,7 +321,7 @@ Setup swapSetup(const Snapshot &s)
 
 QByteArray startupTable(const Setup &setup, const Target &target, bool boot, int priority)
 {
-    if (boot == target.boot && (!boot || priority == target.bootPriority))
+    if (!target.invalidPriority && boot == target.boot && (!boot || priority == target.bootPriority))
         return setup.fstab;
     const auto pri = priority < 0 ? QByteArray() : ",pri=" + QByteArray::number(priority);
     if (target.line < 0) {
@@ -334,12 +336,15 @@ QByteArray startupTable(const Setup &setup, const Target &target, bool boot, int
     auto text = QString::fromUtf8(line);
     const auto match = options.match(text);
     auto opts = match.captured(1).split(',');
-    opts.removeIf([boot](const QString &o) { return o == "auto" || o == "noauto" || (boot && o.startsWith("pri=")); });
+    const bool updatePriority = boot || target.invalidPriority;
+    opts.removeIf([updatePriority](const QString &o) {
+        return o == "auto" || o == "noauto" || (updatePriority && o.startsWith("pri="));
+    });
     if (!boot)
         opts << "noauto";
     if (opts.isEmpty())
         opts << "defaults";
-    text.replace(match.capturedStart(1), match.capturedLength(1), opts.join(',') + (boot ? QString::fromLatin1(pri) : QString()));
+    text.replace(match.capturedStart(1), match.capturedLength(1), opts.join(',') + (updatePriority ? QString::fromLatin1(pri) : QString()));
     line = text.toUtf8();
     return lines.join('\n');
 }

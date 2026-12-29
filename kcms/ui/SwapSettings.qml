@@ -21,33 +21,38 @@ ColumnLayout {
     property int priority: -1
     property int bootPriority: -1
     property bool linked: true
+    property bool repairPriority: false
     property bool cache: false
     property bool hibernate: false
     property int sizeGiB: 1
     readonly property int suggested: hibernate ? dataSet.sleep || 1 : dataSet.normal || 1
     readonly property bool creating: !!target && target.create
+    readonly property bool headerChecked: !advanced && manual ? dataSet.active > 0 : enabledNow
     readonly property bool canToggle: !!target && (!manual || advanced)
     readonly property bool resizing: !!target?.size && enabledNow && sizeGiB !== target.size
-    readonly property bool changed: resizing || settingsChanged
+    readonly property bool changed: repairPriority || resizing || settingsChanged
     readonly property bool settingsChanged: !!target && (enabledNow !== target.active || atBoot !== target.boot
         || (enabledNow && priority !== target.priority) || (atBoot && startupPriority !== target.bootPriority)
         || (dataSet.compression >= 0 && cache !== !!dataSet.compression))
+    readonly property bool repairInactive: repairPriority && !enabledNow && (!target?.file || !atBoot)
     readonly property int startupPriority: linked ? priority : bootPriority
     readonly property bool restart: !!target && target.active && (!enabledNow || priority !== target.priority)
     readonly property bool manual: !!dataSet.zram || dataSet.active > (target?.active ? 1 : 0)
     readonly property string issue: dataSet.block || (!target ? i18nd("plasma-system-extensions", "No suitable swap area is available. Check Swap Methods.")
+        : target.invalidPriority && !repairPriority ? i18nd("plasma-system-extensions", "Correct the invalid swap priority before applying changes.")
         : resizing && settingsChanged ? i18nd("plasma-system-extensions", "Apply other changes separately before resizing.")
         : resizing && target.guarded && !target.repairable ? i18nd("plasma-system-extensions", "Check the resume target in Hibernation before resizing.")
         : resizing && target.guarded && sizeGiB < dataSet.sleep ? i18nd("plasma-system-extensions", "Keep at least %1 GiB for hibernation.", dataSet.sleep)
         : (resizing || creating) && enabledNow && sizeGiB > dataSet.limit ? i18nd("plasma-system-extensions", "Choose at most %1 GiB to leave space for your files.", dataSet.limit)
         : target.guarded && (restart || (target.boot && !atBoot)) ? i18nd("plasma-system-extensions", "Resume may depend on this swap. Check Hibernation before disabling it or changing its priority.")
-        : target.file && !target.active && !enabledNow && atBoot && (!target.boot || startupPriority !== target.bootPriority)
+        : target.file && !target.active && !enabledNow && atBoot && (repairPriority || !target.boot || startupPriority !== target.bootPriority)
             ? i18nd("plasma-system-extensions", "Activate this file now to verify it before changing startup settings.")
         : (restart || resizing) && !target.headroom ? i18nd("plasma-system-extensions", "Close applications to free memory before stopping swap.")
         : creating && !enabledNow && changed ? i18nd("plasma-system-extensions", "Enable the new file before applying changes.") : "")
     readonly property bool pending: changed && kcm.installed && !kcm.busy
 
     function selectArea(i) {
+        repairPriority = false
         index = i
         enabledNow = target?.active || false
         atBoot = target?.boot || false
@@ -136,6 +141,13 @@ ColumnLayout {
                 ? i18nd("plasma-system-extensions", "Zram is active or configured. Adding disk swap in Advanced can slow the system under memory pressure.")
                 : i18nd("plasma-system-extensions", "Swap is active elsewhere. Advanced settings affect only the selected area.")
         }
+        Controls.CheckBox {
+            objectName: "repairPriority"
+            visible: !!form.target?.invalidPriority && (!form.manual || form.advanced)
+            text: i18nd("plasma-system-extensions", "Replace the invalid startup priority with the selected priority")
+            checked: form.repairPriority
+            onToggled: form.repairPriority = checked
+        }
         Kirigami.FormLayout {
             Layout.fillWidth: true
             visible: !!form.target && (!form.manual || form.advanced)
@@ -194,21 +206,25 @@ ColumnLayout {
             }
             Controls.CheckBox {
                 enabled: form.enabledNow
-                visible: form.advanced
+                visible: form.advanced && !form.repairInactive
                 text: i18nd("plasma-system-extensions", "Use the same priority at startup")
                 checked: form.linked
                 objectName: "linkPriorities"
                 onToggled: form.linked = checked
             }
             Controls.SpinBox {
-                visible: form.advanced && !form.linked
-                enabled: form.enabledNow && form.atBoot
+                objectName: "startupPriorityEditor"
+                visible: form.advanced && (!form.linked || form.repairInactive)
+                enabled: form.repairInactive || (form.enabledNow && (form.atBoot || form.repairPriority))
                 Kirigami.FormData.label: i18nd("plasma-system-extensions", "Startup priority:")
                 from: -1
                 to: 32767
                 editable: true
-                value: form.bootPriority
-                onValueModified: form.bootPriority = value
+                value: form.startupPriority
+                onValueModified: {
+                    form.bootPriority = value
+                    form.linked = false
+                }
             }
             Controls.CheckBox {
                 enabled: form.enabledNow

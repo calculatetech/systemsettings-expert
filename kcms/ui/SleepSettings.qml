@@ -14,7 +14,7 @@ ColumnLayout {
     readonly property bool advanced: false
     readonly property var dataSet: kcm.setup
     readonly property var policy: dataSet.hibernation || ({})
-    readonly property var choices: (dataSet.choices || []).filter(a => a.eligible ||
+    readonly property var choices: (dataSet.choices || []).filter(a => policy.policyOnly ? a.eligible && a.path === policy.path : a.eligible ||
         (a.create && !dataSet.zram && dataSet.limit >= dataSet.sleep))
     readonly property var area: choices[index] || null
     readonly property var modes: [""].concat(policy.modes || [])
@@ -24,23 +24,28 @@ ColumnLayout {
     onIndexChanged: verified = ""
     property int index: 0
     property int minutes: 0
+    property bool invalidDelay: false
     property string mode: ""
     readonly property bool changed: enabledNow !== !!policy.enabled || (enabledNow &&
-        (!!verified || (index >= 0 && area?.path !== policy.path) || minutes !== policy.minutes || mode !== policy.mode))
-    readonly property string issue: policy.error || dataSet.block || policy.reason || (enabledNow && minutes > 0 && !policy.suspend
+        (!!verified || invalidDelay !== !!policy.invalidDelay || (index >= 0 && area?.path !== policy.path) || minutes !== policy.minutes || mode !== policy.mode))
+    readonly property string storageIssue: area || policy.error || policy.reason || dataSet.block ? "" : policy.policyOnly
+        ? i18nd("plasma-system-extensions", "Check the current resume target %1 in Virtual Memory. It must be supported, active at startup and large enough for RAM.", policy.path)
+        : i18nd("plasma-system-extensions", "Enable a single disk swap area at startup large enough for RAM in Virtual Memory.")
+    readonly property string issue: policy.error || dataSet.block || policy.reason || ((invalidDelay || (enabledNow && minutes !== 0)) && !policy.suspend
         ? i18nd("plasma-system-extensions", "Sleep is unavailable. Clear the suspend option to use hibernation alone.")
+        : invalidDelay ? policy.invalidDelay
         : enabledNow && !modes.includes(mode) ? i18nd("plasma-system-extensions", "The saved hibernation mode is unavailable. Select another mode or disable hibernation.")
-        : !area ? i18nd("plasma-system-extensions", "Enable a single disk swap area at startup large enough for RAM in Virtual Memory.")
-        : "")
+        : storageIssue)
     readonly property bool canTest: enabledNow && (!minutes || !!policy.suspend) && !changed && !issue && !policy.pending && !!area?.eligible
         && area.path === policy.path && area.uuid === policy.uuid
     readonly property bool pending: changed && kcm.installed && !kcm.busy
     onPendingChanged: kcm.needsSave = pending
     function toggle(on) { enabledNow = on }
     function reset(defaults) {
-        index = policy.enabled ? choices.findIndex(a => a.path === policy.path) : 0
+        index = policy.path ? choices.findIndex(a => a.path === policy.path) : 0
         enabledNow = !!policy.enabled
         minutes = defaults ? 0 : policy.minutes || 0
+        invalidDelay = !defaults && !!policy.invalidDelay
         mode = defaults ? "" : policy.mode || ""
         verified = ""
     }
@@ -80,9 +85,11 @@ ColumnLayout {
         onClicked: KCM.KCMLauncher.openSystemSettings("kcm_powerdevilprofilesconfig")
     }
     Message { text: form.issue === form.policy.reason ? "" : form.issue }
+    Message { text: form.issue === form.storageIssue ? "" : form.storageIssue }
+    Message { text: form.policy.warning || "" }
     Message { text: form.verified }
     Message {
-        text: form.policy.enabled && form.policy.path
+        text: form.policy.path
             ? i18nd("plasma-system-extensions", "Configured target %1 · Page offset %2", form.policy.path, form.policy.offset) : ""
     }
     Message {
@@ -90,6 +97,7 @@ ColumnLayout {
     }
     Kirigami.FormLayout {
         Layout.fillWidth: true
+        visible: !form.policy.unknown
         enabled: form.enabledNow && !kcm.busy && !form.policy.error && !form.dataSet.block && !!form.policy.supported && form.choices.length > 0
         Controls.ComboBox {
             objectName: "resumeArea"
@@ -101,19 +109,30 @@ ColumnLayout {
         }
         Controls.CheckBox {
             objectName: "suspendFirst"
-            visible: !!form.policy.suspend || form.minutes > 0
+            visible: !!form.policy.suspend || form.minutes !== 0 || form.invalidDelay
             text: i18nd("plasma-system-extensions", "Suspend first, then hibernate")
-            checked: form.minutes > 0
-            onToggled: form.minutes = checked ? 120 : 0
+            checked: form.minutes !== 0 || form.invalidDelay
+            onToggled: {
+                form.invalidDelay = false
+                form.minutes = checked ? 120 : 0
+            }
         }
         Controls.SpinBox {
             Kirigami.FormData.label: i18nd("plasma-system-extensions", "Delay (minutes):")
-            visible: !!form.policy.suspend && form.minutes > 0
-            from: 1
+            visible: !!form.policy.suspend && (form.minutes !== 0 || form.invalidDelay)
+            objectName: "sleepDelay"
+            from: form.policy.automaticDelay || form.invalidDelay ? 0 : 1
             to: 1440
-            value: Math.max(form.minutes, 1)
+            textFromValue: (value, locale) => value !== 0 ? Number(value).toLocaleString(locale, "f", 0)
+                : form.invalidDelay ? "—" : i18nd("plasma-system-extensions", "Automatic")
+            value: Math.max(form.minutes, from)
             editable: true
-            onValueModified: form.minutes = value
+            onValueModified: {
+                if (value || form.policy.automaticDelay) {
+                    form.minutes = value || -1
+                    form.invalidDelay = false
+                }
+            }
         }
         Controls.ComboBox {
             Kirigami.FormData.label: i18nd("plasma-system-extensions", "Hibernation mode:")
@@ -122,7 +141,7 @@ ColumnLayout {
             onActivated: i => form.mode = form.modes[i]
         }
         Controls.Button {
-            visible: kcm.installed && !!form.area && !form.area.create
+            visible: kcm.installed && !form.policy.policyOnly && !!form.area && !form.area.create
             text: i18nd("plasma-system-extensions", "Review repair")
             onClicked: {
                 const offset = kcm.review(form.area.stamp)
@@ -138,7 +157,9 @@ ColumnLayout {
         }
     }
     Message {
-        text: !form.changed ? "" : !form.enabledNow
+        text: !form.changed ? "" : form.policy.policyOnly
+            ? i18nd("plasma-system-extensions", "Apply changes the sleep settings and keeps the current swap and boot configuration.")
+            : !form.enabledNow
             ? i18nd("plasma-system-extensions", "Disable hibernation and rebuild the boot files. Keep all swap areas.")
             : (form.area?.create ? i18nd("plasma-system-extensions", "Create and enable %1 GiB at %2 for startup.", form.dataSet.sleep, form.area.path)
                 : i18nd("plasma-system-extensions", "Use %1 (UUID=%2).", form.area?.path || "", form.area?.uuid || ""))

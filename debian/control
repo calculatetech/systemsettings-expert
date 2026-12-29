@@ -2,7 +2,7 @@ Source: plasma-system-extensions
 Section: kde
 Priority: optional
 Maintainer: Plasma System Extensions contributors <maintainers@example.invalid>
-Build-Depends: debhelper-compat (= 13), gettext, cmake, ninja-build, extra-cmake-modules,
+Build-Depends: debhelper-compat (= 13), systemd <!nocheck>, gettext, cmake, ninja-build, extra-cmake-modules,
  qt6-base-dev, qt6-declarative-dev, libkf6coreaddons-dev, libkf6kcmutils-dev,
  libkf6i18n-dev, libkirigami-dev, qml6-module-org-kde-kirigami,
  qml6-module-org-kde-kcmutils, qml6-module-qtquick-controls,
@@ -60,7 +60,7 @@ Description: inspect TPM devices and access in Plasma
 Package: plasma-system-extensions-service
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
- dbus, polkitd, util-linux
+ dbus, polkitd, systemd, util-linux
 Suggests: btrfs-progs
 Description: authorized swap changes for Plasma System Settings
  Check system state and apply swap changes through Polkit and D-Bus.

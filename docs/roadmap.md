@@ -31,11 +31,13 @@ No task is declined.
 
 ## Completed
 
-- ✅ **PSE-003 · 0.3 · Resize swap and repair resume.** Header switches unlock the settings. Resizing managed swap updates resume settings. Hibernation offers sleep policies and explains Secure Boot and kernel lockdown. [Guest tests](testing.md#test-resizing-and-hibernation) verified resume on ext4 and Btrfs.
+- ✅ **PSE-003 · 0.3 · Resize swap and repair resume.** Header switches reflect existing system settings. Virtual Memory supports priority repairs and managed swap resizing. Hibernation supports existing sleep settings and explains Secure Boot and lockdown. [Guest tests](testing.md#test-resizing-and-hibernation) verified resume on ext4 and Btrfs.
 - ✅ **PSE-002 · 0.2 · Set up swap.** Virtual Memory shows available methods and reuses eligible swap or suggests an editable size for a new ext4 or Btrfs file. Advanced controls activation, startup, priorities and zswap. [Test in a disposable guest](testing.md#test-the-swap-controls).
 - ✅ **PSE-001 · 0.1 · Read-only discovery.** Four searchable pages share a C++ inventory. Fixture tests show the same ext4 file on both pages, preview a stale offset correction and explain why active zram cannot hold a resume image. [Build and test](testing.md) without privileged writes.
 
 ## Rules for all four pages
+
+Linux is the source of truth. Show the current settings regardless of which tool wrote them. Refresh from the system and recheck before saving. Explain invalid values and let users save corrections wherever the page can do so safely. Preserve unrelated settings and explain any specific change that cannot be made.
 
 The sections below describe the target behavior through 1.0. For current capabilities, see the [0.1 testing guide](testing.md).
 

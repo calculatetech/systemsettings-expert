@@ -34,7 +34,7 @@ KCM.SimpleKCM {
         },
         Kirigami.Action {
             id: enable
-            visible: kcm.editable
+            visible: kcm.editable && !(kcm.sleepPage && kcm.setup.hibernation?.unknown)
             enabled: !kcm.busy && !!editor.item?.canToggle
             text: kcm.sleepPage ? i18nd("plasma-system-extensions", "Enable hibernation")
                 : editor.item?.advanced ? i18nd("plasma-system-extensions", "Use this area now")
@@ -44,7 +44,7 @@ KCM.SimpleKCM {
             displayComponent: Controls.Switch {
                 objectName: "enableSwap"
                 text: enable.text
-                checked: !!editor.item?.enabledNow
+                checked: !!(editor.item?.headerChecked ?? editor.item?.enabledNow)
                 enabled: enable.enabled
                 onToggled: editor.item.toggle(checked)
             }
