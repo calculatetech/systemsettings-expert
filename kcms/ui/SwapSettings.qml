@@ -1,0 +1,246 @@
+// SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+ColumnLayout {
+    id: form
+    objectName: "swapSettings"
+    spacing: Kirigami.Units.largeSpacing
+    readonly property bool overview: tabs.currentIndex === 0
+    readonly property bool advanced: tabs.currentIndex === 2
+    readonly property var dataSet: kcm.setup
+    readonly property var choices: dataSet.choices || []
+    readonly property var target: choices[index] || null
+    property int index: 0
+    property bool enabledNow: false
+    property bool atBoot: false
+    property int priority: -1
+    property int bootPriority: -1
+    property bool linked: true
+    property bool cache: false
+    property bool hibernate: false
+    property int sizeGiB: 1
+    readonly property int suggested: hibernate ? dataSet.sleep || 1 : dataSet.normal || 1
+    readonly property bool creating: !!target && target.create
+    readonly property bool changed: !!target && (enabledNow !== target.active || atBoot !== target.boot
+        || (enabledNow && priority !== target.priority) || (atBoot && startupPriority !== target.bootPriority)
+        || (dataSet.compression >= 0 && cache !== !!dataSet.compression))
+    readonly property int startupPriority: linked ? priority : bootPriority
+    readonly property bool restart: !!target && target.active && (!enabledNow || priority !== target.priority)
+    readonly property bool manual: !!dataSet.zram || dataSet.active > (target?.active ? 1 : 0)
+    readonly property string issue: dataSet.block || (!target ? i18nd("plasma-system-extensions", "No suitable swap area is available. Check Swap Methods.")
+        : creating && enabledNow && sizeGiB > dataSet.limit ? i18nd("plasma-system-extensions", "Choose at most %1 GiB to leave space for your files.", dataSet.limit)
+        : target.guarded && (restart || (target.boot && !atBoot)) ? i18nd("plasma-system-extensions", "Resume may depend on this swap. Check Hibernation before disabling it or changing its priority.")
+        : target.file && !target.active && !enabledNow && atBoot && (!target.boot || startupPriority !== target.bootPriority)
+            ? i18nd("plasma-system-extensions", "Activate this file now to verify it before changing startup settings.")
+        : restart && !target.headroom ? i18nd("plasma-system-extensions", "Close applications to free memory before stopping swap.")
+        : creating && !enabledNow && changed ? i18nd("plasma-system-extensions", "Enable the new file before applying changes.") : "")
+    readonly property bool pending: changed && kcm.installed && !kcm.busy
+
+    function selectArea(i) {
+        index = i
+        enabledNow = target?.active || false
+        atBoot = target?.boot || false
+        priority = target?.priority ?? -1
+        bootPriority = target?.bootPriority ?? -1
+        linked = !target?.configured || priority === bootPriority
+        cache = dataSet.compression === 1
+        hibernate = false
+        sizeGiB = suggested
+    }
+    function toggle(on) {
+        enabledNow = on
+        if (!advanced || (creating && on))
+            atBoot = on
+        if (creating && !on)
+            atBoot = false
+        if (!advanced && dataSet.compression >= 0 && !dataSet.zram)
+            cache = on || dataSet.compression === 1
+    }
+    Component.onCompleted: selectArea(dataSet.selected || 0)
+    onPendingChanged: kcm.needsSave = pending
+    Connections {
+        target: kcm
+        function onSnapshotChanged() { form.selectArea(form.dataSet.selected || 0) }
+        function onResetRequested(recommended) {
+            form.selectArea(form.dataSet.selected || 0)
+            if (recommended && form.target && !form.manual) {
+                form.enabledNow = true
+                form.atBoot = true
+                form.cache = form.dataSet.compression >= 0
+            }
+        }
+        function onSaveRequested() {
+            if (form.issue)
+                kcm.result = form.issue
+            else if (form.pending)
+                kcm.submit(form.target.stamp, form.creating ? form.sizeGiB : 0, form.enabledNow,
+                           form.atBoot, form.priority, form.startupPriority, form.dataSet.compression < 0 ? -1 : Number(form.cache))
+        }
+    }
+
+    Controls.TabBar {
+        id: tabs
+        objectName: "swapTabs"
+        Layout.fillWidth: true
+        Controls.TabButton { text: i18nd("plasma-system-extensions", "Overview"); icon.name: "memory" }
+        Controls.TabButton { text: i18nd("plasma-system-extensions", "Swap Methods"); icon.name: "drive-harddisk" }
+        Controls.TabButton { text: i18nd("plasma-system-extensions", "Advanced"); icon.name: "configure" }
+    }
+
+    component Note: Controls.Label {
+        Layout.fillWidth: true
+        textFormat: Text.PlainText
+        wrapMode: Text.Wrap
+    }
+    Note {
+        visible: text.length > 0
+        text: kcm.result
+        font.bold: true
+    }
+    Note {
+        visible: !kcm.installed
+        text: i18nd("plasma-system-extensions", "Preview only. Install plasma-system-extensions-service to apply changes.")
+    }
+    ColumnLayout {
+        visible: tabs.currentIndex === 1
+        Layout.fillWidth: true
+        Repeater {
+            model: form.dataSet.methods || []
+            delegate: ColumnLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Note { text: modelData.name; font.bold: true }
+                Note { text: modelData.detail }
+                Kirigami.Separator { Layout.fillWidth: true }
+            }
+        }
+    }
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: form.advanced || form.overview
+        enabled: !kcm.busy
+        Note {
+            visible: form.manual
+            text: form.dataSet.zram
+                ? i18nd("plasma-system-extensions", "Zram is active or configured. Adding disk swap in Advanced can slow the system under memory pressure.")
+                : i18nd("plasma-system-extensions", "Swap is active elsewhere. Advanced settings affect only the selected area.")
+        }
+        Kirigami.FormLayout {
+            Layout.fillWidth: true
+            visible: !!form.target && (!form.manual || form.advanced)
+            Controls.ComboBox {
+                visible: form.advanced
+                Kirigami.FormData.label: i18nd("plasma-system-extensions", "Swap area:")
+                model: form.choices
+                textRole: "label"
+                currentIndex: form.index
+                onActivated: i => form.selectArea(i)
+            }
+            Controls.Switch {
+                objectName: "enableSwap"
+                text: form.advanced ? i18nd("plasma-system-extensions", "Use this area now") : i18nd("plasma-system-extensions", "Enable swap")
+                checked: form.enabledNow
+                onToggled: form.toggle(checked)
+            }
+            Controls.Label {
+                visible: !form.advanced
+                Kirigami.FormData.label: i18nd("plasma-system-extensions", "Storage:")
+                text: form.target?.label || ""
+                textFormat: Text.PlainText
+            }
+            Controls.CheckBox {
+                visible: form.creating
+                text: i18nd("plasma-system-extensions", "Allow space for hibernation")
+                checked: form.hibernate
+                onToggled: {
+                    form.hibernate = checked
+                    form.sizeGiB = form.suggested
+                }
+            }
+            Controls.SpinBox {
+                objectName: "swapSize"
+                visible: form.creating
+                Kirigami.FormData.label: i18nd("plasma-system-extensions", "Size (GiB):")
+                editable: true
+                from: 1
+                to: 65536
+                value: form.sizeGiB
+                onValueModified: form.sizeGiB = value
+            }
+            Controls.CheckBox {
+                visible: form.advanced
+                text: i18nd("plasma-system-extensions", "Use at startup")
+                checked: form.atBoot
+                onToggled: form.atBoot = checked
+            }
+            Controls.SpinBox {
+                visible: form.advanced
+                enabled: form.enabledNow || (form.linked && form.atBoot)
+                Kirigami.FormData.label: form.linked ? i18nd("plasma-system-extensions", "Priority (−1 for automatic):")
+                    : i18nd("plasma-system-extensions", "Current priority:")
+                from: -1
+                to: 32767
+                editable: true
+                value: form.priority
+                onValueModified: form.priority = value
+            }
+            Controls.CheckBox {
+                visible: form.advanced
+                text: i18nd("plasma-system-extensions", "Use the same priority at startup")
+                checked: form.linked
+                objectName: "linkPriorities"
+                onToggled: form.linked = checked
+            }
+            Controls.SpinBox {
+                visible: form.advanced && !form.linked
+                enabled: form.atBoot
+                Kirigami.FormData.label: i18nd("plasma-system-extensions", "Startup priority:")
+                from: -1
+                to: 32767
+                editable: true
+                value: form.bootPriority
+                onValueModified: form.bootPriority = value
+            }
+            Controls.CheckBox {
+                visible: form.advanced && form.dataSet.compression >= 0
+                text: i18nd("plasma-system-extensions", "Use zswap for this session (system-wide)")
+                checked: form.cache
+                onToggled: form.cache = checked
+            }
+        }
+        Note {
+            visible: form.creating && (!form.manual || form.advanced)
+            text: form.hibernate
+                ? i18nd("plasma-system-extensions", "Suggested %1 GiB for rounded RAM plus 1 GiB. This reserves space only. Configure resume separately.", form.suggested)
+                : i18nd("plasma-system-extensions", "Suggested %1 GiB for %2 GiB of RAM. Start with a quarter of RAM, between 2 and 8 GiB.", form.suggested, form.dataSet.ram || 0)
+        }
+        Note {
+            visible: form.advanced
+            text: i18nd("plasma-system-extensions", "Higher priorities are used first. Changing an active priority restarts that area. Existing sizes are fixed. Selecting another area discards pending edits.")
+        }
+    }
+    Note {
+        visible: !!form.issue
+        text: form.issue
+        color: Kirigami.Theme.negativeTextColor
+    }
+    Note {
+        visible: form.changed && !form.issue
+        text: i18nd("plasma-system-extensions", "Review before Apply") + "\n"
+            + (form.creating ? i18nd("plasma-system-extensions", "Create %1 (%2 GiB).", form.target.path, form.sizeGiB) : form.target?.path || "") + "\n"
+            + (form.enabledNow ? i18nd("plasma-system-extensions", "Active now") : i18nd("plasma-system-extensions", "Inactive now")) + " · "
+            + (form.atBoot ? i18nd("plasma-system-extensions", "On at startup") : i18nd("plasma-system-extensions", "Off at startup")) + "\n"
+            + (form.enabledNow && form.atBoot && form.startupPriority !== form.priority
+                ? i18nd("plasma-system-extensions", "Current priority %1 · Startup priority %2", form.priority, form.startupPriority)
+                : i18nd("plasma-system-extensions", "Priority %1", form.enabledNow ? form.priority : form.startupPriority))
+            + (form.dataSet.compression < 0 ? "" : form.cache ? i18nd("plasma-system-extensions", " · zswap on until restart") : i18nd("plasma-system-extensions", " · zswap off until restart"))
+            + (form.restart ? "\n" + i18nd("plasma-system-extensions", "Swap will stop temporarily or until enabled again. Save your work first.") : "")
+            + "\n" + i18nd("plasma-system-extensions", "Disk swap may expose memory contents on unencrypted storage. Disabling swap keeps the file.")
+    }
+    Kirigami.Separator { visible: form.overview; Layout.fillWidth: true }
+}

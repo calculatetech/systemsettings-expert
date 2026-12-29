@@ -1,8 +1,8 @@
-# Testing Plasma System Extensions 0.1
+# Testing Plasma System Extensions 0.2
 
 ## Build and test on Debian 13
 
-Follow the [build and launch instructions](../README.md#try-01-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+Follow the [build and launch instructions](../README.md#try-02-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
 
 ## Install local packages
 
@@ -15,19 +15,43 @@ dpkg-buildpackage -us -uc -b
 As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_*.deb ../kcm-virtualmemory_*.deb
+apt-get install --no-install-recommends ../plasma-system-extensions-common_0.2.0_*.deb ../kcm-virtualmemory_0.2.0_*.deb
 ```
 
-For all four pages, install the metapackage and its local dependencies together.
+For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_*.deb ../plasma-system-extensions_*.deb \
-  ../kcm-virtualmemory_*.deb ../kcm-hibernation_*.deb ../kcm-disk-encryption_*.deb ../kcm-tpm_*.deb
+apt-get install ../plasma-system-extensions-service_0.2.0_*.deb
 ```
 
-Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). The packages contain no privileged helper or configuration editor. Removing a page leaves swap, boot settings and credentials intact.
+For all four pages with write support, install the metapackage and its local dependencies together.
+
+```sh
+apt-get install ../plasma-system-extensions-common_0.2.0_*.deb ../plasma-system-extensions_0.2.0_*.deb ../plasma-system-extensions-service_0.2.0_*.deb \
+  ../kcm-virtualmemory_0.2.0_*.deb ../kcm-hibernation_0.2.0_*.deb ../kcm-disk-encryption_0.2.0_*.deb ../kcm-tpm_0.2.0_*.deb
+```
+
+Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.
 
 The local packages use a placeholder maintainer. Set a distribution contact before publishing.
+
+## Test the 0.2 controls
+
+1. In a disposable guest, record `swapon --show --bytes`, `cat /sys/module/zswap/parameters/enabled` if present, and the swap lines in `/etc/fstab`. Keep any backup of that file private.
+2. Open Virtual Memory. Compare the Overview with Swap Methods. New partition detection estimates gaps of 1 GiB or more on GPT disks. A partition editor must confirm the layout. This module never creates partition boundaries or formats existing partitions.
+3. With no swap, select Enable swap. New files default to one quarter of rounded-up RAM, rounded up to a whole GiB and limited to 2–8 GiB. Allowing for hibernation suggests rounded-up RAM plus 1 GiB. These are editable starting points. The maximum leaves the greater of 2 GiB and 10% of available space free. If the suggestion exceeds that limit, reduce it before applying. Actual resume also needs a valid target and boot configuration.
+4. Switch to Advanced and back. Check the preview. Reset discards edits. Defaults proposes enabling an eligible area with zswap when available. Apply and authorize. Compare active swap, the requested priority and the startup entry. The two priorities start linked unless the running and startup values already differ. Clear **Use the same priority at startup** to edit them separately. Setting startup to the running value must change only the startup entry. A value of −1 requests automatic priority. Change the startup checkbox separately and check that it does not stop the area. Verify startup after a guest reboot.
+5. Disable the area. Confirm the file remains. If the service refuses, check available RAM, the resume target and the configuration owner. Test denied authorization and stale settings by cancelling the prompt or changing the guest’s startup file between refresh and Apply.
+
+A failed save displays a warning before the shell can close. If you used **Apply** and declined authorization, your edits remain available. If you used **OK**, the standalone shell can close after you acknowledge the warning. When the outcome is uncertain, check the refreshed state before trying again.
+
+### Supported changes and recovery
+
+The [service](../helper/main.cpp) uses a fixed new path of `/pse.swap` on ext4 or `/pse-swap/swapfile` in a separate subvolume on single-device Btrfs. It never resizes an existing file. An inactive file without a startup entry has no verified swap identity. After disabling a temporary file, an administrator must verify it before reuse. It accepts private root-owned files directly under the root directory and the managed Btrfs file, plus existing swap partitions and LVM volumes with unique UUIDs. It checks the swap signature again before use. When adding an inactive file to startup, activate it now as well so Linux can check its allocation. Unsupported startup options, ambiguous labels, duplicate entries and external swap units can prevent changes. If a systemd swap drop-in is present, the service blocks edits because the effective settings may differ from fstab.
+
+The [zswap cache](https://docs.kernel.org/admin-guide/mm/zswap.html) affects the whole system until reboot. The default follows [Chris Down’s guidance](https://chrisdown.name/2026/03/24/zswap-vs-zram-when-to-use-what.html) for disk swap. It leaves active and configured zram alone. Even with no active zram, an enabled zramswap or zram-config service or a device section in systemd-zram-generator configuration moves disk setup to Advanced. This conservative check can also flag a generator section that is disabled by a size expression. If you explicitly add disk swap alongside zram, check for memory pressure. Immediately before stopping swap, including during rollback, the service reads the current target usage and available RAM again. It requires enough available RAM for the used swap plus 512 MiB, without counting other swap as free RAM. Possible resume settings conservatively block swapoff or disabling startup, even when the exact target cannot be identified.
+
+A change that affects startup backs up `/etc/fstab` in `/var/lib/plasma-system-extensions/fstab.before`. The service tries to undo a failed operation. If the protected `pending` file remains, it blocks further requests. Before rebooting, have an administrator compare the recorded target, prior active flag, priority and zswap state with current settings. Check the backup belongs to that change before restoring individual entries. Preserve later administrator edits. Never unlink active swap. Clear the journal only after verifying recovery.
 
 ## Debian 13 on amd64
 
@@ -79,6 +103,12 @@ grep -E '^(Name|X-KDE-System-Settings-Category)=' \
 Plasma 6.3 uses `system-administration` for System and `security-privacy` for Security & Privacy. Power Management is a page within System. Hibernation appears in that same category.
 
 ## What the checks showed
+
+For 0.2, the swapStopSafety, swapSetupControls, swapOwnership and swapStartup fixtures cover recommendations, navigation, reset, capacity limits, unallocated space, startup edits and stale state. The other eight cases below continue to exercise the read-only inventory.
+
+In a networkless Debian 13 QEMU guest, the service created 1 GiB files on ext4 and Btrfs, changed priority and startup behavior, deactivated and reactivated swap, and enabled zswap. A preformatted GPT swap partition worked with udev running. A test-only Polkit rule allowed the offscreen KCM to apply settings as a desktop user. Separate checks covered denied authorization, an occupied path, changed fstab, a failed allocation or activation, a possible resume target and a 448 MiB guest with insufficient headroom. A guest test changed the reported RAM after initial validation and confirmed both stop paths kept swap active. Other tests checked that an enabled but stopped manager invalidated an older proposal, that changing startup priority left the running priority alone, and that denial kept the warning visible until acknowledgment. This did not test an interactive password prompt, LVM changes, a full reboot or real hibernation.
+
+### Earlier 0.1 baseline
 
 A minimal Debian 13 container built the modules with the declared build dependencies and no recommended packages. All eight CTest cases passed. The offscreen Qt Fusion style reported a missing Kirigami platform plugin on Trixie. The tests still loaded the QML and checked the labels.
 

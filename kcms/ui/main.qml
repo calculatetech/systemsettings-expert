@@ -29,7 +29,7 @@ KCM.SimpleKCM {
             text: i18nd("plasma-system-extensions", "Refresh")
             icon.name: "view-refresh"
             shortcut: StandardKey.Refresh
-            enabled: !kcm.busy
+            enabled: !kcm.busy && !kcm.needsSave
             onTriggered: kcm.refresh()
         }
     ]
@@ -44,8 +44,16 @@ KCM.SimpleKCM {
             Accessible.name: i18nd("plasma-system-extensions", "Reading system information")
         }
 
+        Loader {
+            id: editor
+            active: kcm.editable
+            visible: active
+            Layout.fillWidth: true
+            source: "SwapSettings.qml"
+        }
+
         Repeater {
-            model: kcm.sections
+            model: !editor.item || editor.item.overview ? kcm.sections : []
             delegate: ColumnLayout {
                 id: group
                 required property var modelData

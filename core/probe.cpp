@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include "probe.h"
+#include "setup.h"
 
 #include <KLocalizedString>
 #include <QDBusConnection>
@@ -11,6 +12,7 @@
 #include <QFile>
 #include <QProcess>
 #include <QStorageInfo>
+#include <QRegularExpression>
 #include <fcntl.h>
 #include <linux/btrfs.h>
 #include <linux/fiemap.h>
@@ -84,8 +86,10 @@ Reading run(const QString &program, const QStringList &args)
 void swapUnits(Evidence &e)
 {
     QSet<QString> persistent, runtime;
-    const QStringList roots{"/etc/systemd/system", "/run/systemd/system", "/run/systemd/generator",
-                            "/usr/local/lib/systemd/system", "/usr/lib/systemd/system"};
+    const QStringList roots{"/etc/systemd/system.control", "/run/systemd/system.control", "/run/systemd/transient",
+                            "/run/systemd/generator.early", "/etc/systemd/system", "/etc/systemd/system.attached",
+                            "/run/systemd/system", "/run/systemd/system.attached", "/run/systemd/generator",
+                            "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/run/systemd/generator.late"};
     for (const auto &base : roots) {
         QDir dir(base);
         if (!dir.exists())
@@ -93,6 +97,12 @@ void swapUnits(Evidence &e)
         if (!dir.isReadable()) {
             e.unitErrors << i18n("Permission denied for %1", base);
             continue;
+        }
+        // A drop-in can change a generated unit without replacing its .swap file.
+        for (const auto &name : dir.entryList({"*.swap.d", "swap.d"}, QDir::Dirs | QDir::CaseSensitive)) {
+            const QDir overrides(dir.filePath(name));
+            if (!overrides.isReadable() || !overrides.entryList({"*.conf"}, QDir::Files | QDir::System).isEmpty())
+                e.unitErrors << i18n("Check swap unit overrides in %1 before changing swap.", overrides.path());
         }
         const bool temporary = base.startsWith("/run/");
         for (const auto &name : dir.entryList({"*.swap"}, QDir::Files | QDir::System | QDir::CaseSensitive)) {
@@ -145,24 +155,69 @@ void tpmDevices(Evidence &e)
 }
 }
 
-Evidence Probe::collect() const
+QString btrfsIssue(const QString &path)
+{
+    QString error;
+    const int root = open(QFile::encodeName(path), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+    btrfs_ioctl_fs_info_args info{};
+    if (root < 0 || ioctl(root, BTRFS_IOC_FS_INFO, &info) != 0)
+        error = failure(errno);
+    else if (info.num_devices != 1)
+        error = i18n("Cannot verify the swap device on a multi-device Btrfs filesystem.");
+    if (root >= 0)
+        close(root);
+    return error;
+}
+
+Evidence Probe::activity()
 {
     Evidence e;
     e.memory = readFile("/proc/meminfo");
     e.swaps = readFile("/proc/swaps");
+    return e;
+}
+
+Evidence Probe::collect() const
+{
+    Evidence e = activity();
     // Override lsblk's implicit exclusion of RAM disks, which can be active swap.
     e.blocks = run("/usr/bin/lsblk", {"--json", "--paths", "--bytes", "--tree", "--exclude", "0", "--output",
-                                     "NAME,KNAME,TYPE,FSTYPE,UUID,PARTUUID,LABEL,PARTLABEL,MAJ:MIN,MOUNTPOINTS,SIZE"});
+                                     "NAME,KNAME,TYPE,FSTYPE,UUID,PARTUUID,LABEL,PARTLABEL,MAJ:MIN,MOUNTPOINTS,SIZE,START,PTTYPE"});
     e.fstab = readFile("/etc/fstab");
     e.crypttab = readFile("/etc/crypttab", true);
     e.commandLine = readFile("/proc/cmdline");
     e.initResume = readFile("/etc/initramfs-tools/conf.d/resume", true);
     e.grub = readFile("/etc/default/grub", true);
+    const QDir grubDefaults("/etc/default/grub.d");
+    if (grubDefaults.exists() && !grubDefaults.isReadable())
+        e.grub.error = i18n("Permission denied");
+    for (const auto &name : grubDefaults.entryList({"*.cfg"}, QDir::Files | QDir::System | QDir::CaseSensitive, QDir::Name)) {
+        const auto path = grubDefaults.filePath(name);
+        const auto part = QFileInfo(path).isFile() ? readFile(path) : Reading{{}, i18n("Cannot read this source")};
+        if (!part.error.isEmpty())
+            e.grub.error = part.error;
+        e.grub.text += "\n" + part.text;
+    }
     e.kernelCmdline = readFile("/etc/kernel/cmdline", true);
     e.resume = readFile("/sys/power/resume");
     e.offset = readFile("/sys/power/resume_offset");
     e.states = readFile("/sys/power/state");
     swapUnits(e);
+    probeSetup(e);
+    for (const auto service : {"zramswap.service", "zram-config.service"}) {
+        const auto state = run("/usr/bin/systemctl", {"--root=/", "is-enabled", service}).text;
+        if (state == "enabled" || state == "enabled-runtime") {
+            e.zramManaged = true;
+            break;
+        }
+    }
+    if (!e.zramManaged && QFileInfo::exists("/usr/lib/systemd/system-generators/zram-generator")) {
+        const auto config = run("/usr/bin/systemd-analyze", {"cat-config", "systemd/zram-generator.conf"});
+        // Expressions can depend on RAM at boot. Leave ambiguous sections to the manager.
+        static const QRegularExpression section(R"((?:^|\n)\s*\[zram[0-9]+\])");
+        static const QRegularExpression enabled(R"((?:^|\s)systemd\.zram(?:=(?:1|yes|true|on))?(?:\s|$))");
+        e.zramManaged = !config.error.isEmpty() || config.text.contains(section) || e.commandLine.text.contains(enabled);
+    }
     tpmDevices(e);
     const auto query = QDBusMessage::createMethodCall("org.freedesktop.login1", "/org/freedesktop/login1",
                                                       "org.freedesktop.login1.Manager", "CanHibernate");
@@ -192,14 +247,7 @@ Mapping Probe::mapFile(const QString &path) const
     }
     if (result.filesystem == "btrfs") {
         // map-swapfile -r gives an offset but does not identify the member holding it.
-        const int root = open(QFile::encodeName(storage.rootPath()), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
-        btrfs_ioctl_fs_info_args info{};
-        if (root < 0 || ioctl(root, BTRFS_IOC_FS_INFO, &info) != 0)
-            result.position.error = failure(errno);
-        else if (info.num_devices != 1)
-            result.position.error = i18n("Cannot verify the swap device on a multi-device Btrfs filesystem.");
-        if (root >= 0)
-            close(root);
+        result.position.error = btrfsIssue(storage.rootPath());
         if (!result.position.error.isEmpty()) {
             result.device.clear();
             return result;

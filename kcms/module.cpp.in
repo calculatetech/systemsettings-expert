@@ -4,31 +4,115 @@
 #include "inventory.h"
 #include <KPluginFactory>
 #include <KQuickConfigModule>
+#ifdef SWAP_SETTINGS
+#include <KLocalizedString>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
+#include <QFileInfo>
+#include <QEventLoop>
+#include <QApplication>
+#include <QMessageBox>
+#endif
 
 class @plugin@ : public KQuickConfigModule
 {
     Q_OBJECT
     Q_PROPERTY(QVariantList sections READ sections NOTIFY updated)
+    Q_PROPERTY(bool editable READ editable CONSTANT)
+#ifdef SWAP_SETTINGS
+    Q_PROPERTY(QVariantMap setup READ setup NOTIFY updated)
+    Q_PROPERTY(QString result MEMBER result NOTIFY updated)
+    Q_PROPERTY(bool installed READ installed CONSTANT)
+#endif
     Q_PROPERTY(bool busy READ busy NOTIFY updated)
 
 public:
     @plugin@(QObject *parent, const KPluginMetaData &metadata)
         : KQuickConfigModule(parent, metadata)
     {
+#ifdef SWAP_SETTINGS
+        setButtons(Apply | Default);
+#else
         setButtons(NoAdditionalButton);
+#endif
         connect(&inventory, &Inventory::changed, this, &@plugin@::updated);
+#ifdef SWAP_SETTINGS
+        connect(&inventory, &Inventory::changed, this, [this] {
+            if (!busy())
+                Q_EMIT snapshotChanged();
+        });
+#endif
         if (inventory.pages.isEmpty())
             refresh();
     }
 
     QVariantList sections() const { return inventory.pages.value("@page@"); }
-    bool busy() const { return inventory.busy(); }
+    bool editable() const { return QStringLiteral("@page@") == "virtualmemory"; }
+    bool busy() const { return applying || inventory.busy(); }
+#ifdef SWAP_SETTINGS
+    QVariantMap setup() const { return inventory.setup; }
+    bool installed() const { return QFileInfo::exists("/usr/share/dbus-1/system-services/org.kde.PlasmaSwap.service"); }
+    void load() override { Q_EMIT resetRequested(false); }
+    void defaults() override { Q_EMIT resetRequested(true); }
+    void save() override {
+        if (!needsSave() || busy())
+            return;
+        result = i18nd("plasma-system-extensions", "Cannot confirm the change. Check the swap service and refresh.");
+        Q_EMIT saveRequested();
+        if (!result.isEmpty()) {
+            QMessageBox::warning(QApplication::activeWindow(), i18nd("plasma-system-extensions", "Virtual Memory"), result);
+            if (needsSave())
+                result.clear();
+        } else
+            result = i18nd("plasma-system-extensions", "Swap settings applied.");
+        Q_EMIT updated();
+    }
+    Q_SIGNAL void resetRequested(bool recommended);
+    Q_SIGNAL void saveRequested();
+    Q_SIGNAL void snapshotChanged();
+
+    Q_INVOKABLE void submit(const QString &stamp, int size, bool active, bool boot, int priority, int bootPriority, int compression)
+    {
+        if (!needsSave() || busy() || !installed())
+            return;
+        auto request = QDBusMessage::createMethodCall("org.kde.PlasmaSwap", "/Swap", "org.kde.PlasmaSwap", "Apply");
+        request << stamp << size << active << boot << priority << bootPriority << compression;
+        applying = true;
+        result.clear();
+        setNeedsSave(false);
+        Q_EMIT updated();
+        // The shell can destroy the module as soon as save() returns after OK.
+        QEventLoop loop;
+        QDBusPendingCallWatcher watcher(QDBusConnection::systemBus().asyncCall(request, 300000));
+        connect(&watcher, &QDBusPendingCallWatcher::finished, &loop, &QEventLoop::quit);
+        if (!watcher.isFinished())
+            loop.exec(QEventLoop::ExcludeUserInputEvents);
+        QDBusPendingReply<QString> reply = watcher;
+        const bool denied = reply.isError() && reply.error().type() == QDBusError::AccessDenied;
+        if (denied)
+            result = i18nd("plasma-system-extensions", "Authorization denied. No settings changed.");
+        else if (reply.isError())
+            result = i18nd("plasma-system-extensions", "Cannot confirm the change. Check the swap service and refresh.");
+        else
+            result = reply.value();
+        applying = false;
+        if (!denied)
+            inventory.refresh();
+        Q_EMIT updated();
+    }
+#endif
     Q_INVOKABLE void refresh() { inventory.refresh(); }
 
 Q_SIGNALS:
     void updated();
 
 private:
+    bool applying = false;
+#ifdef SWAP_SETTINGS
+    QString result;
+#endif
     Inventory &inventory = Inventory::instance();
 };
 

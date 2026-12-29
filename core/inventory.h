@@ -4,6 +4,7 @@
 #pragma once
 
 #include "probe.h"
+#include "setup.h"
 #include <QFutureWatcher>
 #include <QMap>
 #include <QVariant>
@@ -19,6 +20,7 @@ public:
     void refresh();
     bool busy() const { return pending.isRunning(); }
     Pages pages;
+    QVariantMap setup;
 
 Q_SIGNALS:
     void changed();
@@ -26,5 +28,5 @@ Q_SIGNALS:
 private:
     explicit Inventory(const Probe &probe);
     const Probe &probe;
-    QFutureWatcher<Pages> pending;
+    QFutureWatcher<std::pair<Pages, QVariantMap>> pending;
 };

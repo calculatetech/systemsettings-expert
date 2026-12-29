@@ -31,6 +31,11 @@ struct Evidence {
     QStringList unitErrors;
     QList<Tpm> tpms;
     QString tpmError;
+    QString rootFs, rootIdentity, newPath, fileIssue;
+    qint64 freeBytes = -1;
+    int compression = -1;
+    bool zramSupport = false, zramManaged = false;
+    QByteArray fstabBytes;
 };
 
 struct Mapping {
@@ -39,10 +44,13 @@ struct Mapping {
     long pageSize = 0;
 };
 
+QString btrfsIssue(const QString &path);
+
 class Probe
 {
 public:
     virtual ~Probe() = default;
+    static Evidence activity();
     virtual Evidence collect() const;
     virtual Mapping mapFile(const QString &path) const;
 };

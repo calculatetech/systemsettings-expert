@@ -13,7 +13,7 @@ Rules-Requires-Root: no
 Package: plasma-system-extensions
 Architecture: all
 Depends: ${misc:Depends}, kcm-virtualmemory, kcm-hibernation, kcm-disk-encryption, kcm-tpm
-Description: read-only Plasma System Settings extensions
+Description: Plasma System Settings extensions
  This metapackage installs all four inspection pages.
 
 Package: plasma-system-extensions-common
@@ -30,8 +30,10 @@ Package: kcm-virtualmemory
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  systemsettings | libkf6kcmutils-bin
-Description: inspect active swap and startup settings in Plasma
- Inspect active swap and startup settings from a read-only System Settings page.
+Recommends: plasma-system-extensions-service (= ${binary:Version})
+Description: manage swap and startup settings in Plasma
+ Compare available swap methods, set up a swap file and inspect activity.
+ Install the system service to apply changes.
 
 Package: kcm-hibernation
 Architecture: any
@@ -53,3 +55,11 @@ Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= 
  systemsettings | libkf6kcmutils-bin
 Description: inspect TPM devices and access in Plasma
  Inspect TPM devices and access from a read-only System Settings page.
+
+Package: plasma-system-extensions-service
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
+ dbus, polkitd, util-linux
+Suggests: btrfs-progs
+Description: authorized swap changes for Plasma System Settings
+ Check system state and apply swap changes through Polkit and D-Bus.

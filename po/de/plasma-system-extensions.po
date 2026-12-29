@@ -3,7 +3,7 @@
 
 msgid ""
 msgstr ""
-"Project-Id-Version: plasma-system-extensions 0.1.0\n"
+"Project-Id-Version: plasma-system-extensions 0.2.0\n"
 "PO-Revision-Date: 2026-12-28 18:00+0000\n"
 "Last-Translator: Plasma System Extensions contributors\n"
 "Language-Team: German\n"
@@ -437,3 +437,276 @@ msgstr "Der Ruhezustand erfordert eine Berechtigung."
 
 msgid "logind does not offer hibernation. Check sleep policy, permissions and kernel support."
 msgstr "logind bietet keinen Ruhezustand an. Prüfen Sie die Energiesparrichtlinien, Berechtigungen und Kernel-Unterstützung."
+
+msgid "Space detected. Create a partition in a partition editor, then refresh."
+msgstr "Freier Bereich gefunden. Erstellen Sie eine Partition mit einem Partitionseditor und aktualisieren Sie die Ansicht."
+
+msgid "Unavailable. No unallocated space of at least 1 GiB on the detected GPT disks."
+msgstr "Nicht verfügbar. Auf den erkannten GPT-Datenträgern ist kein Bereich von mindestens 1 GiB frei."
+
+msgid "Unknown. Check unallocated space in a partition editor."
+msgstr "Unbekannt. Prüfen Sie den nicht zugewiesenen Speicherplatz mit einem Partitionseditor."
+
+msgid "Requires a writable ext4 or Btrfs root filesystem."
+msgstr "Ein beschreibbares ext4- oder Btrfs-Wurzeldateisystem ist erforderlich."
+
+msgid "The reserved location is already in use."
+msgstr "Der vorgesehene Speicherort ist bereits belegt."
+
+msgid "Install btrfs-progs."
+msgstr "Installieren Sie btrfs-progs."
+
+msgid "Install util-linux."
+msgstr "Installieren Sie util-linux."
+
+msgid "Startup settings changed. Refresh and try again."
+msgstr "Die Starteinstellungen haben sich geändert. Aktualisieren Sie die Ansicht und versuchen Sie es erneut."
+
+msgid "Cannot read startup settings."
+msgstr "Die Starteinstellungen lassen sich nicht lesen."
+
+msgid "Incomplete swap or disk information. Check the inventory before making changes."
+msgstr "Unvollständige Angaben zu Auslagerungsspeicher oder Laufwerken. Prüfen Sie vor Änderungen die Übersicht."
+
+msgid " (active)"
+msgstr " (aktiv)"
+
+msgid " (inactive)"
+msgstr " (inaktiv)"
+
+msgid "The reserved location already has a configuration."
+msgstr "Für den vorgesehenen Speicherort existiert bereits eine Konfiguration."
+
+msgid "Free space is unknown."
+msgstr "Der freie Speicherplatz ist unbekannt."
+
+msgid "No space left after the safety reserve."
+msgstr "Nach Abzug der Sicherheitsreserve ist kein Platz mehr verfügbar."
+
+msgid "New swap file on %1"
+msgstr "Neue Auslagerungsdatei auf %1"
+
+msgid "New swap file"
+msgstr "Neue Auslagerungsdatei"
+
+msgid "Up to %1 GiB on %2 after keeping at least 2 GiB or 10% of free space."
+msgstr "Bis zu %1 GiB auf %2. Mindestens 2 GiB oder 10 % des freien Speichers bleiben frei."
+
+msgid "Existing swap files"
+msgstr "Vorhandene Auslagerungsdateien"
+
+msgid "%1 available"
+msgstr "%1 verfügbar"
+
+msgid "Existing swap partitions"
+msgstr "Vorhandene Auslagerungspartitionen"
+
+msgid "New partition"
+msgstr "Neue Partition"
+
+msgid "Logical volumes (LVM)"
+msgstr "Logische Datenträger (LVM)"
+
+msgid "Compressed memory (zram)"
+msgstr "Komprimierter Arbeitsspeicher (zram)"
+
+msgid "Active. Keep the current manager. RAM cannot store a hibernation image."
+msgstr "Aktiv. Behalten Sie die bisherige Verwaltung bei. RAM eignet sich nicht für den Ruhezustand."
+
+msgid "Kernel module loaded. Configure with your distribution’s zram manager."
+msgstr "Kernelmodul geladen. Verwenden Sie die zram-Verwaltung Ihrer Distribution."
+
+msgid "No loaded zram module detected. Support is unknown."
+msgstr "Kein geladenes zram-Modul erkannt. Unterstützung unbekannt."
+
+msgid "Disk cache (zswap)"
+msgstr "Zwischenspeicher für die Auslagerung (zswap)"
+
+msgid "Unavailable or inaccessible."
+msgstr "Nicht verfügbar oder kein Zugriff."
+
+msgid "Enabled. Compresses pages before writing to swap."
+msgstr "Aktiviert. Komprimiert Speicherseiten vor der Auslagerung."
+
+msgid "Available. Recommended with disk swap."
+msgstr "Verfügbar. Für Auslagerung auf Datenträger empfohlen."
+
+msgid "Managed elsewhere or unverified"
+msgstr "Anderweitig verwaltet oder ungeprüft"
+
+msgid "Invalid or unavailable swap settings. Refresh and check available space."
+msgstr "Ungültige oder nicht verfügbare Einstellungen. Aktualisieren Sie die Ansicht und prüfen Sie den freien Speicherplatz."
+
+msgid "Cannot retire a possible resume target. Check Hibernation."
+msgstr "Mögliches Ziel für den Ruhezustand. Prüfen Sie die Einstellungen zum Ruhezustand."
+
+msgid "Not enough available RAM to stop swap safely. Close applications and refresh."
+msgstr "Zu wenig freier Arbeitsspeicher. Schließen Sie Anwendungen und aktualisieren Sie die Ansicht."
+
+msgid "Cannot confirm the swap signature, identity or ownership."
+msgstr "Signatur, Identität oder Eigentümer des Auslagerungsspeichers nicht bestätigt."
+
+msgid "Cannot safely preserve the startup file’s ownership or attributes."
+msgstr "Eigentümer oder Attribute der Startdatei können nicht sicher erhalten werden."
+
+msgid "Cannot create a recovery directory."
+msgstr "Das Wiederherstellungsverzeichnis lässt sich nicht erstellen."
+
+msgid "Check the recovery directory for an unfinished change before retrying."
+msgstr "Prüfen Sie das Wiederherstellungsverzeichnis vor einem erneuten Versuch auf unvollständige Änderungen."
+
+msgid "Startup settings changed or the backup failed. Refresh and try again."
+msgstr "Starteinstellungen geändert oder Sicherung fehlgeschlagen. Aktualisieren Sie die Ansicht und versuchen Sie es erneut."
+
+msgid "Applied. Check the recovery journal before the next change."
+msgstr "Übernommen. Prüfen Sie vor der nächsten Änderung das Wiederherstellungsprotokoll."
+
+msgid "The change failed. Previous settings were retained. Check disk space, swap support and startup settings."
+msgstr "Änderung fehlgeschlagen. Die bisherigen Einstellungen bleiben erhalten. Prüfen Sie Speicherplatz, Auslagerungsunterstützung und Starteinstellungen."
+
+msgid "Recovery incomplete. Check active swap and /var/lib/plasma-system-extensions/pending with an administrator before restarting."
+msgstr "Wiederherstellung unvollständig. Prüfen Sie vor einem Neustart mit einem Administrator den aktiven Auslagerungsspeicher und /var/lib/plasma-system-extensions/pending."
+
+msgid "Authorization denied. No settings changed."
+msgstr "Berechtigung verweigert. Keine Einstellungen geändert."
+
+msgid "Compression authorization denied. No settings changed."
+msgstr "Berechtigung zur Komprimierung verweigert. Keine Einstellungen geändert."
+
+msgid "The requesting application closed."
+msgstr "Die anfordernde Anwendung wurde geschlossen."
+
+msgid "Swap or startup settings changed. Refresh and review the new settings."
+msgstr "Auslagerungs- oder Starteinstellungen geändert. Aktualisieren Sie die Ansicht und prüfen Sie die neuen Einstellungen."
+
+msgid "Cannot confirm the change. Check the swap service and refresh."
+msgstr "Änderung nicht bestätigt. Prüfen Sie den Auslagerungsdienst und aktualisieren Sie die Ansicht."
+
+msgid "Swap settings applied."
+msgstr "Einstellungen für Auslagerungsspeicher übernommen."
+
+msgid "No suitable swap area is available. Check Swap Methods."
+msgstr "Kein geeigneter Auslagerungsspeicher verfügbar. Prüfen Sie die Auslagerungsmethoden."
+
+msgid "Choose at most %1 GiB to leave space for your files."
+msgstr "Wählen Sie höchstens %1 GiB, damit Platz für Ihre Dateien bleibt."
+
+msgid "Resume may depend on this swap. Check Hibernation before disabling it or changing its priority."
+msgstr "Der Ruhezustand benötigt diesen Speicher möglicherweise. Prüfen Sie die Einstellungen vor dem Deaktivieren oder Ändern der Priorität."
+
+msgid "Close applications to free memory before stopping swap."
+msgstr "Schließen Sie Anwendungen, um vor dem Deaktivieren Arbeitsspeicher freizugeben."
+
+msgid "Enable the new file before applying changes."
+msgstr "Aktivieren Sie die neue Datei vor dem Übernehmen."
+
+msgid "Overview"
+msgstr "Übersicht"
+
+msgid "Swap Methods"
+msgstr "Auslagerungsmethoden"
+
+msgid "Advanced"
+msgstr "Erweitert"
+
+msgid "Preview only. Install plasma-system-extensions-service to apply changes."
+msgstr "Nur Vorschau. Installieren Sie plasma-system-extensions-service, um Änderungen zu übernehmen."
+
+msgid "Zram is active or configured. Adding disk swap in Advanced can slow the system under memory pressure."
+msgstr "Zram ist aktiv oder eingerichtet. Zusätzlicher Auslagerungsspeicher auf einem Datenträger kann das System bei Speicherknappheit verlangsamen."
+
+msgid "Swap is active elsewhere. Advanced settings affect only the selected area."
+msgstr "Anderer Auslagerungsspeicher ist aktiv. Erweiterte Einstellungen gelten nur für den gewählten Bereich."
+
+msgid "Swap area:"
+msgstr "Auslagerungsbereich:"
+
+msgid "Use this area now"
+msgstr "Diesen Bereich jetzt verwenden"
+
+msgid "Enable swap"
+msgstr "Auslagerung aktivieren"
+
+msgid "Storage:"
+msgstr "Speicherort:"
+
+msgid "Allow space for hibernation"
+msgstr "Platz für den Ruhezustand einplanen"
+
+msgid "Size (GiB):"
+msgstr "Größe (GiB):"
+
+msgid "Use at startup"
+msgstr "Beim Start verwenden"
+
+msgid "Priority (−1 for automatic):"
+msgstr "Priorität (−1 für automatisch):"
+
+msgid "Use zswap for this session (system-wide)"
+msgstr "Zswap für diese Sitzung verwenden (systemweit)"
+
+msgid "Suggested %1 GiB for rounded RAM plus 1 GiB. This reserves space only. Configure resume separately."
+msgstr "Vorschlag von %1 GiB für aufgerundeten Arbeitsspeicher plus 1 GiB. Richten Sie die Wiederaufnahme separat ein."
+
+msgid "Suggested %1 GiB for %2 GiB of RAM. Start with a quarter of RAM, between 2 and 8 GiB."
+msgstr "Vorschlag von %1 GiB für %2 GiB RAM. Beginnen Sie mit einem Viertel des RAM, zwischen 2 und 8 GiB."
+
+msgid "Higher priorities are used first. Changing an active priority restarts that area. Existing sizes are fixed. Selecting another area discards pending edits."
+msgstr "Höhere Prioritäten haben Vorrang. Eine Prioritätsänderung startet den aktiven Bereich neu. Bestehende Größen bleiben fest. Die Auswahl eines anderen Bereichs verwirft ausstehende Änderungen."
+
+msgid "Review before Apply"
+msgstr "Vor dem Übernehmen prüfen"
+
+msgid "Create %1 (%2 GiB)."
+msgstr "%1 erstellen (%2 GiB)."
+
+msgid "Active now"
+msgstr "Jetzt aktiv"
+
+msgid "Inactive now"
+msgstr "Jetzt inaktiv"
+
+msgid "On at startup"
+msgstr "Beim Start aktiv"
+
+msgid "Off at startup"
+msgstr "Beim Start inaktiv"
+
+msgid "Priority %1"
+msgstr "Priorität %1"
+
+msgid " · zswap on until restart"
+msgstr " · zswap bis zum Neustart aktiviert"
+
+msgid " · zswap off until restart"
+msgstr " · zswap bis zum Neustart deaktiviert"
+
+msgid "Swap will stop temporarily or until enabled again. Save your work first."
+msgstr "Die Auslagerung wird vorübergehend oder bis zur nächsten Aktivierung beendet. Speichern Sie zuerst Ihre Arbeit."
+
+msgid "Disk swap may expose memory contents on unencrypted storage. Disabling swap keeps the file."
+msgstr "Auf unverschlüsselten Datenträgern können Speicherinhalte offengelegt werden. Beim Deaktivieren bleibt die Datei erhalten."
+
+msgid "Current priority %1 · Startup priority %2"
+msgstr "Aktuelle Priorität %1 · Startpriorität %2"
+
+msgid "Check swap unit overrides in %1 before changing swap."
+msgstr "Prüfen Sie vor Änderungen die abweichenden Einstellungen für Auslagerungseinheiten in %1."
+
+msgid "Activate this file now to verify it before changing startup settings."
+msgstr "Aktivieren Sie die Datei jetzt, um sie vor dem Ändern der Starteinstellungen zu prüfen."
+
+msgid "Configured but inactive. Check the zram manager before adding disk swap."
+msgstr "Eingerichtet, aber inaktiv. Prüfen Sie die zram-Verwaltung vor dem Hinzufügen von Auslagerungsspeicher."
+
+msgid "Virtual Memory"
+msgstr "Virtueller Speicher"
+
+msgid "Current priority:"
+msgstr "Aktuelle Priorität:"
+
+msgid "Use the same priority at startup"
+msgstr "Beim Start dieselbe Priorität verwenden"
+
+msgid "Startup priority:"
+msgstr "Priorität beim Start:"

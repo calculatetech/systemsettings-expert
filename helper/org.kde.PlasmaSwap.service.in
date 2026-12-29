@@ -1,0 +1,4 @@
+[D-BUS Service]
+Name=org.kde.PlasmaSwap
+Exec=@KDE_INSTALL_FULL_LIBEXECDIR@/pse-swap
+User=root

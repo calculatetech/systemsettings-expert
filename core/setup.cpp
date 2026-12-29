@@ -1,0 +1,320 @@
+// SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#include "setup.h"
+#include "snapshot.h"
+
+#include <KLocalizedString>
+#include <QCryptographicHash>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
+#include <QStorageInfo>
+#include <sys/stat.h>
+
+
+namespace {
+constexpr qint64 GiB = 1LL << 30;
+
+QString identity(const QString &path)
+{
+    struct stat st {};
+    if (lstat(QFile::encodeName(path), &st) || st.st_uid || (st.st_mode & 0022))
+        return {};
+    if (S_ISREG(st.st_mode) && (st.st_nlink != 1 || (st.st_mode & 0077)))
+        return {};
+    if (!S_ISREG(st.st_mode) && !S_ISDIR(st.st_mode))
+        return {};
+    return QString("%1:%2:%3").arg(st.st_dev).arg(st.st_ino).arg(S_ISREG(st.st_mode) ? st.st_size : 0);
+}
+
+bool fileAllowed(const QString &path)
+{
+    static const QRegularExpression rootFile("^/[a-zA-Z0-9_.-]+$");
+    return rootFile.match(path).hasMatch()
+        || (path == "/pse-swap/swapfile" && !identity("/pse-swap").isEmpty());
+}
+
+QString gapStatus(const Evidence &e)
+{
+    bool known = false, unknown = false;
+    for (const auto &entry : QJsonDocument::fromJson(e.blocks.text.toUtf8()).object()["blockdevices"].toArray()) {
+        const auto disk = entry.toObject();
+        if (disk["type"] != "disk" || disk["pttype"] != "gpt")
+            continue;
+        const auto size = disk["size"].toInteger();
+        bool invalid = size <= 0 || (disk.contains("children") && !disk["children"].isArray());
+        QMap<qint64, qint64> regions;
+        for (const auto &child : disk["children"].toArray()) {
+            const auto part = child.toObject();
+            const auto start = part["start"].toVariant().toLongLong();
+            const auto bytes = part["size"].toInteger();
+            if (part["type"] != "part" || start <= 0 || start > size / 512 || bytes <= 0 || bytes > size - start * 512) {
+                invalid = true;
+                break;
+            }
+            regions.insert(start * 512, bytes);
+        }
+        if (invalid) {
+            unknown = true;
+            continue;
+        }
+        known = true;
+        qint64 end = 1 << 20;
+        regions.insert(size - (1 << 20), 0);
+        for (auto it = regions.begin(); it != regions.end(); ++it) {
+            if (it.key() - end >= GiB)
+                return i18n("Space detected. Create a partition in a partition editor, then refresh.");
+            end = qMax(end, it.key() + it.value());
+        }
+    }
+    return known && !unknown ? i18n("Unavailable. No unallocated space of at least 1 GiB on the detected GPT disks.")
+                             : i18n("Unknown. Check unallocated space in a partition editor.");
+}
+
+bool readBoot(Target &t, const Swap &area, const QByteArray &table)
+{
+    if (area.managed || area.bootLines.size() > 1)
+        return false;
+    if (area.bootLines.isEmpty())
+        return true;
+    t.line = area.bootLines.first();
+    const auto fields = table.split('\n').value(t.line).simplified().split(' ');
+    if (fields.size() < 4 || fields[2] != "swap" || fields[3].startsWith('#'))
+        return false;
+    t.boot = true;
+    bool seen = false;
+    for (const auto &opt : fields[3].split(',')) {
+        if (opt == "noauto" || opt == "auto")
+            t.boot = opt == "auto";
+        else if (opt.startsWith("pri=")) {
+            bool ok;
+            t.bootPriority = opt.mid(4).toInt(&ok);
+            if (seen || !ok || t.bootPriority < -1 || t.bootPriority > 32767)
+                return false;
+            seen = true;
+        } else if (opt != "defaults" && opt != "sw" && opt != "nofail")
+            return false;
+    }
+    return true;
+}
+}
+
+void probeSetup(Evidence &e)
+{
+    const QStorageInfo root("/");
+    e.rootFs = QString::fromLatin1(root.fileSystemType());
+    e.rootIdentity = identity("/") + ":" + root.device();
+    e.freeBytes = root.bytesAvailable();
+    const bool btrfs = e.rootFs == "btrfs";
+    e.newPath = btrfs ? "/pse-swap/swapfile" : "/pse.swap";
+    const QFileInfo slot(btrfs ? "/pse-swap" : e.newPath);
+    if (!root.isReady() || root.isReadOnly() || identity("/").isEmpty() || (!btrfs && e.rootFs != "ext4"))
+        e.fileIssue = i18n("Requires a writable ext4 or Btrfs root filesystem.");
+    else if (slot.exists() || slot.isSymLink())
+        e.fileIssue = i18n("The reserved location is already in use.");
+    else if (!QFileInfo(btrfs ? "/usr/bin/btrfs" : "/usr/sbin/mkswap").isExecutable())
+        e.fileIssue = btrfs ? i18n("Install btrfs-progs.") : i18n("Install util-linux.");
+    else if (btrfs)
+        e.fileIssue = btrfsIssue("/");
+    QFile fstab("/etc/fstab");
+    if (fstab.open(QIODevice::ReadOnly)) {
+        const auto bytes = fstab.readAll();
+        if (fstab.error() == QFile::NoError && bytes.trimmed() == e.fstab.text.toUtf8())
+            e.fstabBytes = bytes;
+        else
+            e.fstab.error = i18n("Startup settings changed. Refresh and try again.");
+    } else
+        e.fstab.error = i18n("Cannot read startup settings.");
+    QFile zswap("/sys/module/zswap/parameters/enabled");
+    if (zswap.open(QIODevice::ReadOnly)) {
+        const auto value = zswap.readAll().trimmed();
+        if (value == "Y" || value == "N")
+            e.compression = value == "Y";
+    }
+    e.zramSupport = QFileInfo::exists("/sys/module/zram");
+}
+
+bool canStopSwap(qint64 available, qint64 used)
+{
+    // Keep a RAM margin even if another swap area appears to have room.
+    return used >= 0 && available >= used && available - used >= (512LL << 20);
+}
+
+Setup swapSetup(const Snapshot &s)
+{
+    const auto &e = s.evidence;
+    Setup result;
+    result.fstab = e.fstabBytes;
+    result.filesystem = e.rootFs;
+    result.available = s.memory.value("MemAvailable", -1);
+    result.compression = e.compression;
+    const auto ram = s.memory.value("MemTotal", -1);
+    const auto gib = ram > 0 ? 1 + (ram - 1) / GiB : 0;
+    const auto reserve = qMax(2 * GiB, e.freeBytes / 10);
+    if (e.freeBytes > reserve)
+        result.limit = qMin<qint64>(65536, (e.freeBytes - reserve) / GiB);
+    QString block;
+    if (!s.activityKnown || !s.swapIssues.isEmpty() || !s.storageIssues.isEmpty() || ram <= 0)
+        block = i18n("Incomplete swap or disk information. Check the inventory before making changes.");
+    for (const auto &[source, reading] : {std::pair{"/etc/default/grub (.d)", &e.grub},
+                                         std::pair{"/etc/initramfs-tools/conf.d/resume", &e.initResume},
+                                         std::pair{"/etc/kernel/cmdline", &e.kernelCmdline},
+                                         std::pair{"/proc/cmdline", &e.commandLine}}) {
+        if (!reading->error.isEmpty()) {
+            block = QString::fromLatin1(source) + " — " + reading->error;
+            break;
+        }
+    }
+    const auto bootText = e.commandLine.text + "\n" + e.grub.text + "\n" + e.initResume.text + "\n" + e.kernelCmdline.text;
+    auto bootLines = bootText.split('\n');
+    // /proc/cmdline is already parsed by the kernel. Only configuration files have comments.
+    const auto live = bootLines.takeFirst();
+    bootLines.removeIf([](const QString &line) { return line.trimmed().startsWith('#'); });
+    bootLines.prepend(live);
+    const bool resume = e.resume.text != "0:0" || !e.commandLine.error.isEmpty() || !e.grub.error.isEmpty()
+        || !e.initResume.error.isEmpty() || !e.kernelCmdline.error.isEmpty()
+        || bootLines.join('\n').contains(QRegularExpression(R"(\b(?:resume|RESUME)\s*=\s*(?!none\b))"));
+    QByteArray context = result.fstab + '\0' + e.rootIdentity.toUtf8() + '\0' + bootText.toUtf8()
+        + '\0' + e.resume.text.toUtf8() + '\0' + e.offset.text.toUtf8() + '\0' + QByteArray::number(e.compression);
+    for (const auto &unit : e.units)
+        context += '\0' + unit.path.toUtf8() + '\0' + unit.contents.text.toUtf8();
+    bool zram = false, configuredZram = e.zramManaged;
+    int active = 0;
+    for (const auto &a : s.swaps) {
+        configuredZram |= a.zram && !a.configuration.isEmpty();
+        if (a.active) {
+            zram |= a.zram;
+            ++active;
+            context += '\0' + a.path.toUtf8() + '\0' + a.priority.toUtf8();
+        }
+    }
+    QVariantList choices, methods;
+    auto add = [&](Target t, const QString &id, const QString &label) {
+        const auto binding = QByteArray::number(t.line) + ':' + QByteArray::number(t.boot) + ':'
+            + QByteArray::number(t.bootPriority) + ':' + QByteArray::number(configuredZram);
+        const auto material = context + '\0' + t.path.toUtf8() + '\0' + id.toUtf8() + '\0' + binding;
+        t.stamp = QString::fromLatin1(QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex());
+        t.protectedResume = resume && !t.create;
+        const QVariantMap choice{{"label", label}, {"path", t.path}, {"stamp", t.stamp}, {"create", t.create}, {"file", t.number.isEmpty()},
+                                 {"active", t.active}, {"boot", t.boot}, {"configured", t.line >= 0}, {"priority", t.priority},
+                                 {"bootPriority", t.bootPriority}, {"guarded", t.protectedResume}, {"headroom", canStopSwap(result.available, t.used)}};
+        result.targets << t;
+        choices << choice;
+    };
+    auto method = [&](QString name, QString detail) {
+        methods << QVariantMap{{"name", name}, {"detail", detail}};
+    };
+    int partitions = 0, volumes = 0, files = 0;
+    QStringList excluded;
+    auto areas = s.swaps;
+    for (const auto &d : s.devices) {
+        if (d.fs == "swap" && (d.type == "part" || d.type == "lvm") && !areas.contains(d.path)) {
+            auto &area = areas[d.path];
+            area.path = d.path;
+            area.device = &d;
+        }
+    }
+    for (const auto &a : areas) {
+        if (a.zram)
+            continue;
+        Target t;
+        t.path = t.spec = a.path;
+        t.active = a.active;
+        t.used = a.used;
+        QString id;
+        if (readBoot(t, a, result.fstab)) {
+            if (a.file && fileAllowed(a.path)) {
+                id = identity(a.path);
+                files += !id.isEmpty();
+            } else if (!a.file && a.device) {
+                const auto &d = *a.device;
+                t.spec = "UUID=" + d.uuid;
+                const bool ambiguous = std::ranges::any_of(s.swaps, [&](const Swap &other) {
+                    return !other.device && !other.file && d.matches(other.path);
+                });
+                if (!ambiguous && d.fs == "swap" && (d.type == "part" || d.type == "lvm") && !d.ephemeral
+                    && QRegularExpression("^[a-zA-Z0-9-]+$").match(d.uuid).hasMatch()
+                    && s.resolve(t.spec) == &d && (d.mounts.isEmpty() || d.mounts == QStringList{"[SWAP]"})) {
+                    t.number = d.number;
+                    id = t.spec + ":" + d.number + ":" + QString::number(d.bytes);
+                    d.type == "part" ? ++partitions : ++volumes;
+                }
+            }
+        }
+        if (id.isEmpty()) {
+            excluded << a.path;
+            continue;
+        }
+        t.priority = a.active ? qMax(-1, a.priority.toInt()) : t.bootPriority;
+        add(t, id, a.path + (t.active ? i18n(" (active)") : i18n(" (inactive)")));
+    }
+    QString fileIssue = e.fileIssue;
+    if (areas.contains(e.newPath))
+        fileIssue = i18n("The reserved location already has a configuration.");
+    if (fileIssue.isEmpty() && result.limit < 1)
+        fileIssue = e.freeBytes < 0 ? i18n("Free space is unknown.") : i18n("No space left after the safety reserve.");
+    if (fileIssue.isEmpty() && !e.newPath.isEmpty()) {
+        Target t;
+        t.path = t.spec = e.newPath;
+        t.create = true;
+        add(t, e.rootIdentity, i18n("New swap file on %1", e.rootFs));
+        method(i18n("New swap file"), i18n("Up to %1 GiB on %2 after keeping at least 2 GiB or 10% of free space.", result.limit, e.rootFs));
+    } else
+        method(i18n("New swap file"), fileIssue);
+    method(i18n("Existing swap files"), i18n("%1 available", files));
+    method(i18n("Existing swap partitions"), i18n("%1 available", partitions));
+    method(i18n("New partition"), gapStatus(e));
+    method(i18n("Logical volumes (LVM)"), i18n("%1 available", volumes));
+    method(i18n("Compressed memory (zram)"), zram ? i18n("Active. Keep the current manager. RAM cannot store a hibernation image.")
+        : configuredZram ? i18n("Configured but inactive. Check the zram manager before adding disk swap.")
+        : e.zramSupport ? i18n("Kernel module loaded. Configure with your distribution’s zram manager.")
+                        : i18n("No loaded zram module detected. Support is unknown."));
+    method(i18n("Disk cache (zswap)"), e.compression < 0 ? i18n("Unavailable or inaccessible.")
+        : e.compression ? i18n("Enabled. Compresses pages before writing to swap.") : i18n("Available. Recommended with disk swap."));
+    if (!excluded.isEmpty())
+        method(i18n("Managed elsewhere or unverified"), excluded.join(", "));
+    int selected = 0;
+    for (int i = 0; i < result.targets.size(); ++i) {
+        if (result.targets[i].boot && !result.targets[selected].boot)
+            selected = i;
+        if (result.targets[i].active) {
+            selected = i;
+            break;
+        }
+    }
+    result.view = {{"choices", choices}, {"methods", methods}, {"selected", selected}, {"active", active},
+                   {"zram", zram || configuredZram}, {"compression", e.compression}, {"block", block}, {"limit", result.limit},
+                   {"ram", gib}, {"normal", qBound(2LL, (gib + 3) / 4, 8LL)}, {"sleep", gib + 1}};
+    return result;
+}
+
+QByteArray startupTable(const Setup &setup, const Target &target, bool boot, int priority)
+{
+    if (boot == target.boot && (!boot || priority == target.bootPriority))
+        return setup.fstab;
+    const auto pri = priority < 0 ? QByteArray() : ",pri=" + QByteArray::number(priority);
+    if (target.line < 0) {
+        auto bytes = setup.fstab;
+        if (!bytes.isEmpty() && !bytes.endsWith('\n'))
+            bytes += '\n';
+        return bytes + target.spec.toUtf8() + " none swap defaults,nofail" + pri + " 0 0\n";
+    }
+    auto lines = setup.fstab.split('\n');
+    auto &line = lines[target.line];
+    static const QRegularExpression options(R"(^\s*\S+\s+\S+\s+swap\s+(\S+))");
+    auto text = QString::fromUtf8(line);
+    const auto match = options.match(text);
+    auto opts = match.captured(1).split(',');
+    opts.removeIf([boot](const QString &o) { return o == "auto" || o == "noauto" || (boot && o.startsWith("pri=")); });
+    if (!boot)
+        opts << "noauto";
+    if (opts.isEmpty())
+        opts << "defaults";
+    text.replace(match.capturedStart(1), match.capturedLength(1), opts.join(',') + (boot ? QString::fromLatin1(pri) : QString()));
+    line = text.toUtf8();
+    return lines.join('\n');
+}

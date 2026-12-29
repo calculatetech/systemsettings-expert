@@ -216,7 +216,7 @@ void mapSwap(Swap &swap, const Mapping &map, const Snapshot &s)
         swap.mapError = i18n("Cannot verify a page-aligned offset");
 }
 
-void activeSwap(Snapshot &s, const Probe &source)
+void activeSwap(Snapshot &s, const Probe *source)
 {
     const auto &e = s.evidence;
     for (const auto &line : e.memory.text.split('\n')) {
@@ -251,8 +251,10 @@ void activeSwap(Snapshot &s, const Probe &source)
         a.size = kib(f[2]);
         a.used = kib(f[3]);
         a.priority = f[4];
+        if (!source)
+            continue;
         if (a.file)
-            mapSwap(a, source.mapFile(a.path), s);
+            mapSwap(a, source->mapFile(a.path), s);
         else
             a.pages = 0;
     }
@@ -311,7 +313,7 @@ void configuredSwap(Snapshot &s)
             QString failure;
             for (auto &area : s.swaps) {
                 std::error_code error;
-                if (area.active && area.file && std::filesystem::equivalent(path, QFileInfo(area.path).filesystemFilePath(), error))
+                if (area.file && std::filesystem::equivalent(path, QFileInfo(area.path).filesystemFilePath(), error))
                     return area;
                 if (error && error != std::errc::no_such_file_or_directory)
                     failure = error == std::errc::permission_denied ? i18n("Permission denied") : i18n("Cannot read this source");
@@ -328,7 +330,9 @@ void configuredSwap(Snapshot &s)
     if (!e.fstab.error.isEmpty())
         s.swapIssues << "/etc/fstab — " + e.fstab.error;
     static const QRegularExpression quotedTag(R"(^((?:PART)?(?:UUID|LABEL)=)(["'])(.*)\2$)");
-    for (const auto &line : e.fstab.text.split('\n')) {
+    int index = -1;
+    for (const auto &line : QString::fromUtf8(e.fstabBytes.isNull() ? e.fstab.text.toUtf8() : e.fstabBytes).split('\n')) {
+        ++index;
         const auto f = fields(line);
         if (f.size() < 3 || f[2] != "swap")
             continue;
@@ -350,6 +354,7 @@ void configuredSwap(Snapshot &s)
         QString entry = i18n("fstab, %1", boot);
         if (const auto pri = priority(options); !pri.isEmpty())
             entry += i18n(", priority %1", pri);
+        a.bootLines << index;
         a.configuration << entry;
     }
     s.swapIssues << e.unitErrors;
@@ -409,21 +414,37 @@ void configuredSwap(Snapshot &s)
         const auto pri = priority(values.value("Options").split(','), values.value("Priority"));
         if (!pri.isEmpty())
             owner += i18n(", priority %1", pri);
+        if (!unit.path.startsWith("/run/systemd/generator/") || a.bootLines.isEmpty())
+            a.managed = true;
         a.configuration << owner;
     }
     for (auto &a : s.swaps)
         a.configuration.removeDuplicates();
 }
 
-Pages discover(const Probe &source)
+}
+
+bool enoughMemoryToStop(const QString &path, const Evidence &activity)
 {
-    Snapshot s;
+    Snapshot current;
+    current.evidence = activity;
+    activeSwap(current, nullptr);
+    if (!current.activityKnown || !activity.memory.error.isEmpty())
+        return false;
+    const auto available = current.memory.value("MemAvailable", -1);
+    for (const auto &area : current.swaps) {
+        if (area.path == path || (path.startsWith("/dev/") && devicePath(area.path) == devicePath(path)))
+            return canStopSwap(available, area.used);
+    }
+    return false;
+}
+
+void scan(Snapshot &s, const Probe &source)
+{
     s.evidence = source.collect();
     blockDevices(s);
-    activeSwap(s, source);
+    activeSwap(s, &source);
     configuredSwap(s);
-    return makePages(s);
-}
 }
 
 QString Device::id() const
@@ -490,8 +511,8 @@ Inventory::Inventory(const Probe &source)
 {
     // Initialize the KDE translation catalog on the application thread.
     KLocalizedString::languages();
-    connect(&pending, &QFutureWatcher<Pages>::finished, this, [this] {
-        pages = pending.result();
+    connect(&pending, &QFutureWatcherBase::finished, this, [this] {
+        std::tie(pages, setup) = pending.result();
         Q_EMIT changed();
     });
 }
@@ -500,6 +521,10 @@ void Inventory::refresh()
 {
     if (busy())
         return;
-    pending.setFuture(QtConcurrent::run([this] { return discover(probe); }));
+    pending.setFuture(QtConcurrent::run([this] {
+        Snapshot snapshot;
+        scan(snapshot, probe);
+        return std::pair{makePages(snapshot), swapSetup(snapshot).view};
+    }));
     Q_EMIT changed();
 }

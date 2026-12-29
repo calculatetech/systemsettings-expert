@@ -1,0 +1,4 @@
+usr/lib/*/libexec/pse-swap
+usr/share/dbus-1/system-services/org.kde.PlasmaSwap.service
+usr/share/dbus-1/system.d/org.kde.PlasmaSwap.conf
+usr/share/polkit-1/actions/org.kde.plasmaswap.policy

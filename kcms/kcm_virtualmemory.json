@@ -2,12 +2,12 @@
     "KPlugin": {
         "Name": "Virtual Memory",
         "Icon": "memory",
-        "Description": "Inspect active swap and startup configuration",
+        "Description": "Set up swap and manage startup settings",
         "Name[de]": "Virtueller Speicher",
-        "Description[de]": "Aktiven Auslagerungsspeicher und Startkonfiguration anzeigen"
+        "Description[de]": "Auslagerungsspeicher und Startverhalten einrichten"
     },
-    "X-KDE-Keywords": "swap,swapfile,swap partition,zram,RAM,memory,priority,fstab,resume",
+    "X-KDE-Keywords": "swap,swapfile,swap partition,zswap,zram,RAM,memory,priority,fstab,resume",
     "X-KDE-System-Settings-Parent-Category": "system-administration",
     "X-KDE-Weight": 65,
-    "X-KDE-Keywords[de]": "swap,swapfile,swap partition,zram,RAM,memory,priority,fstab,resume,Auslagerungsdatei,Arbeitsspeicher,Priorität"
+    "X-KDE-Keywords[de]": "swap,swapfile,swap partition,zswap,zram,RAM,memory,priority,fstab,resume,Auslagerungsdatei,Arbeitsspeicher,Priorität"
 }

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "inventory.h"
+#include "snapshot.h"
 #include <KPluginMetaData>
 #include <KQuickConfigModule>
 #include <KQuickConfigModuleLoader>
@@ -89,7 +89,7 @@ private Q_SLOTS:
             auto module = result.plugin;
             *pair.second = module;
             QVERIFY(module->mainUi());
-            QVERIFY(!module->buttons());
+            QCOMPARE(bool(module->buttons()), module == vm);
             QVERIFY(!module->needsSave());
         }
         QTRY_VERIFY(!Inventory::instance().pages.isEmpty());
@@ -111,6 +111,230 @@ private Q_SLOTS:
         e.states.text = "freeze mem disk";
         e.logind.text = "challenge";
         e.crypttab.text = "safe UUID=luks-id /keys/SENTINEL luks";
+    }
+
+    void swapStopSafety()
+    {
+        auto &e = source.data;
+        e.swaps.text += "/a file 2048 1024 -2\n/b file 4096 0 -3\n";
+        e.memory.text = "MemAvailable: 525312 kB";
+        QVERIFY(enoughMemoryToStop("/a", e));
+        e.memory.text = "MemAvailable: 525311 kB";
+        QVERIFY(!enoughMemoryToStop("/a", e));
+        QVERIFY(enoughMemoryToStop("/b", e));
+        QVERIFY(!enoughMemoryToStop("/missing", e));
+        e.memory.error = "inaccessible";
+        QVERIFY(!enoughMemoryToStop("/b", e));
+        e.memory.error.clear();
+        e.swaps.text += "malformed";
+        QVERIFY(!enoughMemoryToStop("/b", e));
+    }
+
+    void swapSetupControls()
+    {
+        auto &e = source.data;
+        e.blocks.text = R"({"blockdevices":[{"name":"/dev/vda","maj:min":"8:0","type":"disk","fstype":null,"pttype":"gpt","size":21474836480,"children":[{"name":"/dev/vda1","maj:min":"8:1","type":"part","fstype":"ext4","start":2048,"size":21472739328}]}]})";
+        e.memory.text = "MemTotal: 16777216 kB\nMemAvailable: 4194304 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB";
+        e.newPath = "/fixture.swap";
+        e.rootFs = "ext4";
+        e.freeBytes = 20LL << 30;
+        e.compression = 0;
+        refresh();
+        auto &view = Inventory::instance().setup;
+        QCOMPARE(view["normal"].toInt(), 4);
+        QCOMPARE(view["sleep"].toInt(), 17);
+        QCOMPARE(view["limit"].toInt(), 18);
+        QCOMPARE(view["choices"].toList().size(), 1);
+        auto *form = vm->mainUi()->findChild<QObject *>("swapSettings");
+        QVERIFY(form);
+        auto *tabs = form->findChild<QObject *>("swapTabs");
+        QVERIFY(tabs);
+        vm->defaults();
+        QVERIFY(form->property("enabledNow").toBool());
+        QVERIFY(form->property("cache").toBool());
+        QVERIFY(form->property("atBoot").toBool());
+        QVERIFY(form->property("linked").toBool());
+        form->setProperty("priority", 13);
+        QCOMPARE(form->property("startupPriority").toInt(), 13);
+        QCOMPARE(form->property("sizeGiB").toInt(), 4);
+        tabs->setProperty("currentIndex", 1);
+        QVERIFY(labels(vm->mainUi()).join('|').contains("No unallocated space"));
+        tabs->setProperty("currentIndex", 2);
+        QVERIFY(form->property("enabledNow").toBool());
+        form->setProperty("sizeGiB", 19);
+        QVERIFY(form->property("issue").toString().contains("18 GiB"));
+        QCOMPARE(vm->needsSave(), vm->property("installed").toBool());
+        vm->load();
+        QVERIFY(!form->property("changed").toBool());
+        vm->defaults();
+        QVERIFY(form->property("atBoot").toBool());
+        QVERIFY(form->property("cache").toBool());
+        vm->load();
+        tabs->setProperty("currentIndex", 0);
+        const auto singleDisk = e.blocks.text;
+        e.blocks.text.chop(2);
+        e.blocks.text += R"(,{"name":"/dev/vdb","maj:min":"8:16","type":"disk","fstype":null,"pttype":"gpt","size":4294967296}]})";
+        refresh();
+        QVERIFY(view["methods"].toList().at(3).toMap()["detail"].toString().contains("Space detected"));
+        e.blocks.text = singleDisk;
+        e.blocks.text.replace("21472739328", "10737418240");
+        e.freeBytes = 2LL << 30;
+        refresh();
+        QVERIFY(view["choices"].toList().isEmpty());
+        QVERIFY(view["methods"].toList().at(3).toMap()["detail"].toString().contains("Space detected"));
+        e.freeBytes = -1;
+        refresh();
+        QCOMPARE(view["limit"].toInt(), 0);
+        QVERIFY(!canStopSwap(512LL << 20, 1));
+        QVERIFY(canStopSwap(1LL << 30, 512LL << 20));
+        QVERIFY(!canStopSwap(-1, 0));
+    }
+
+    void swapOwnership()
+    {
+        auto &e = source.data;
+        e.blocks.text = R"({"blockdevices":[
+            {"name":"/dev/vda1","maj:min":"8:1","type":"part","fstype":"swap","uuid":"first","label":"same"},
+            {"name":"/dev/vda2","maj:min":"8:2","type":"part","fstype":"swap","uuid":"second","label":"same"}]})";
+        e.fstabBytes = "LABEL=same none swap defaults 0 0\n";
+        e.fstab.text = QString::fromUtf8(e.fstabBytes);
+        refresh();
+        auto &view = Inventory::instance().setup;
+        QVERIFY(view["choices"].toList().isEmpty());
+        e.blocks.text.replace("\"second\",\"label\":\"same\"", "\"second\",\"label\":\"other\"");
+        refresh();
+        const auto original = view["choices"].toList().first().toMap();
+        QVERIFY(original["boot"].toBool());
+        e.blocks.text.replace("\"first\",\"label\":\"same\"", "\"first\",\"label\":\"away\"");
+        e.blocks.text.replace("\"second\",\"label\":\"other\"", "\"second\",\"label\":\"same\"");
+        refresh();
+        const auto moved = view["choices"].toList().first().toMap();
+        QVERIFY(!moved["boot"].toBool());
+        QCOMPARE(view["selected"].toInt(), 1);
+        QVERIFY(original["stamp"] != moved["stamp"]);
+        e.zramManaged = true;
+        refresh();
+        QVERIFY(view["zram"].toBool());
+        QVERIFY(view["choices"].toList().first().toMap()["stamp"] != moved["stamp"]);
+        vm->defaults();
+        QVERIFY(!vm->mainUi()->findChild<QObject *>("swapSettings")->property("enabledNow").toBool());
+        e.zramManaged = false;
+        e.units << Unit{"/etc/systemd/system/dev-zram0.swap", {"[Swap]\nWhat=/dev/zram0", {}}, true};
+        refresh();
+        QVERIFY(view["zram"].toBool());
+        QVERIFY(!view["active"].toBool());
+        vm->defaults();
+        QVERIFY(!vm->mainUi()->findChild<QObject *>("swapSettings")->property("enabledNow").toBool());
+        e.units.clear();
+        e.fstabBytes = "UUID=first none swap defaults 0 0\n";
+        e.fstab.text = QString::fromUtf8(e.fstabBytes);
+        e.initResume.text = "   # RESUME=UUID=first";
+        e.grub.text = "# GRUB_CMDLINE_LINUX=resume=UUID=second";
+        refresh();
+        QCOMPARE(view["choices"].toList().size(), 2);
+        QVERIFY(!view["choices"].toList().first().toMap()["guarded"].toBool());
+        e.grub.error = "Permission denied";
+        refresh();
+        QVERIFY(view["block"].toString().contains("Permission denied"));
+        e.grub.error.clear();
+        e.commandLine.text = "# resume=UUID=first";
+        refresh();
+        QVERIFY(view["choices"].toList().first().toMap()["guarded"].toBool());
+        e.swaps.text = "Filename Type Size Used Priority\n/dev/vda1 partition 1024 0 1\n/dev/vda2 partition 1024 0 2\n";
+        refresh();
+        QVERIFY(vm->mainUi()->findChild<QObject *>("swapSettings")->property("manual").toBool());
+        e.unitErrors << "swap override";
+        refresh();
+        QVERIFY(!view["block"].toString().isEmpty());
+    }
+
+    void swapStartup()
+    {
+        auto &e = source.data;
+        e.fstabBytes = "# keep\n UUID=swap-id\tnone swap sw,noauto,pri=8  0 0 # keep\n";
+        e.fstab.text = QString::fromUtf8(e.fstabBytes);
+        e.commandLine.text = "resume=UUID=swap-id";
+        e.swaps.text += "/dev/zram0 partition 1024 0 50\n";
+        Snapshot s;
+        scan(s, source);
+        auto setup = swapSetup(s);
+        QVERIFY(setup.view["zram"].toBool());
+        QCOMPARE(setup.targets.size(), 2);
+        auto find = [](const Setup &setup) {
+            for (const auto &t : setup.targets)
+                if (t.spec == "UUID=swap-id")
+                    return t;
+            return Target{};
+        };
+        auto t = find(setup);
+        QCOMPARE(t.path, "/dev/vda2");
+        QVERIFY(t.protectedResume);
+        QVERIFY(!t.boot);
+        QCOMPARE(t.priority, 8);
+        QCOMPARE(startupTable(setup, t, false, 8), e.fstabBytes);
+        auto next = startupTable(setup, t, true, 7);
+        QCOMPARE(next, QByteArray("# keep\n UUID=swap-id\tnone swap sw,pri=7  0 0 # keep\n"));
+        for (int value : {-1, -2}) {
+            e.fstabBytes = QByteArray(next).replace("pri=7", "pri=" + QByteArray::number(value));
+            e.fstab.text = QString::fromUtf8(e.fstabBytes);
+            Snapshot probe;
+            scan(probe, source);
+            auto automatic = find(swapSetup(probe));
+            QCOMPARE(automatic.path.isEmpty(), value < -1);
+            if (value == -1)
+                QCOMPARE(automatic.bootPriority, -1);
+        }
+        e.fstabBytes = next;
+        e.fstab.text = QString::fromUtf8(next);
+        Snapshot fresh;
+        scan(fresh, source);
+        setup = swapSetup(fresh);
+        auto changed = find(setup);
+        QVERIFY(changed.boot);
+        QVERIFY(changed.stamp != t.stamp);
+        QCOMPARE(startupTable(setup, changed, true, 7), next);
+        e.swaps.text = "Filename Type Size Used Priority\n/dev/vda2 partition 1024 0 3\n";
+        e.compression = 0;
+        refresh();
+        auto *form = vm->mainUi()->findChild<QObject *>("swapSettings");
+        QVERIFY(form);
+        form->setProperty("cache", true);
+        QCOMPARE(form->property("startupPriority").toInt(), 7);
+        QVERIFY(labels(vm->mainUi()).join('|').contains("Current priority 3 · Startup priority 7"));
+        QVERIFY(!form->property("linked").toBool());
+        vm->load();
+        auto *link = form->findChild<QObject *>("linkPriorities");
+        QVERIFY(link);
+        for (bool checked : {true, false}) {
+            link->setProperty("checked", checked);
+            QVERIFY(QMetaObject::invokeMethod(link, "toggled"));
+            QCOMPARE(form->property("startupPriority").toInt(), checked ? 3 : 7);
+        }
+        QVERIFY(!form->property("changed").toBool());
+        form->setProperty("bootPriority", 3);
+        QVERIFY(form->property("changed").toBool());
+        QVERIFY(!form->property("restart").toBool());
+        QCOMPARE(form->property("startupPriority").toInt(), 3);
+        changed.priority = 3;
+        QCOMPARE(startupTable(setup, changed, true, 3), QByteArray(next).replace("pri=7", "pri=3"));
+        vm->load();
+        form->setProperty("priority", 6);
+        QCOMPARE(form->property("startupPriority").toInt(), 7);
+        QVERIFY(form->property("restart").toBool());
+        QCOMPARE(startupTable(setup, changed, true, 7), next);
+        vm->load();
+        e.fstabBytes = QByteArray(next).replace("pri=7", "noauto,pri=7");
+        e.fstab.text = QString::fromUtf8(e.fstabBytes);
+        refresh();
+        QVERIFY(!form->property("atBoot").toBool());
+        QVERIFY(!form->property("linked").toBool());
+        form->setProperty("atBoot", true);
+        QCOMPARE(form->property("startupPriority").toInt(), 7);
+        vm->load();
+        e.fstabBytes += next;
+        Snapshot duplicate;
+        scan(duplicate, source);
+        QVERIFY(find(swapSetup(duplicate)).path.isEmpty());
     }
 
     void empty()
@@ -323,6 +547,12 @@ private Q_SLOTS:
         std::error_code error;
         std::filesystem::create_hard_link(file.filesystemFileName(), QFile(hardLink).filesystemFileName(), error);
         QVERIFY(!error);
+        const auto originalTable = e.fstab.text;
+        e.fstab.text += "\n" + file.fileName() + " none swap defaults\n" + alias + " none swap pri=11";
+        refresh();
+        QVERIFY(field(memory, file.fileName(), "Configuration").contains("priority 11"));
+        QVERIFY(!memory.contains(alias));
+        e.fstab.text = originalTable;
         e.swaps.text += file.fileName() + " file 1024 0 -5\n";
         e.fstab.text += "\n" + alias + " none swap pri=11 0 0";
         e.fstab.text += "\n" + devAlias + " none swap pri=13 0 0";
