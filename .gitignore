@@ -1,0 +1,12 @@
+/build*/
+/.agent/
+/.repowise/
+/obj-*/
+/debian/.debhelper/
+/debian/debhelper-build-stamp
+/debian/*.substvars
+/debian/*.debhelper*
+/debian/files
+/debian/tmp/
+/debian/kcm-*/
+/debian/plasma-system-extensions*/

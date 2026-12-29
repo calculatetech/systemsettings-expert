@@ -1,0 +1,5 @@
+plasma-system-extensions (0.1.0) UNRELEASED; urgency=medium
+
+  * Add four read-only System Settings modules and a shared inventory.
+
+ -- Plasma System Extensions contributors <maintainers@example.invalid>  Mon, 28 Dec 2026 12:00:00 -0500

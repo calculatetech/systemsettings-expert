@@ -1,0 +1,14 @@
+{
+    "blockdevices": [
+        {"name":"/dev/vda1","kname":"/dev/vda1","maj:min":"8:1","type":"part","fstype":"ext4","uuid":"root-id","size":4294967296,"mountpoints":["/"]},
+        {"name":"/dev/vda1","kname":"/dev/vda1","maj:min":"8:1","type":"part","fstype":"ext4","uuid":"root-id","size":4294967296,"mountpoints":["/"]},
+        {"name":"/dev/vda2","kname":"/dev/vda2","maj:min":"8:2","type":"part","fstype":"swap","uuid":"swap-id","partuuid":"part-id","partlabel":"swap-part","size":2097152,"mountpoints":["[SWAP]"]},
+        {"name":"/dev/vda3","kname":"/dev/vda3","maj:min":"8:3","type":"part","fstype":"crypto_LUKS","uuid":"luks-id","partlabel":"encrypted-part","children":[
+            {"name":"/dev/mapper/safe","kname":"/dev/dm-0","maj:min":"253:0","type":"crypt","fstype":"LVM2_member","children":[
+                {"name":"/dev/mapper/vg-swap","kname":"/dev/dm-1","maj:min":"253:1","type":"lvm","fstype":"swap","uuid":"lv-id","size":2097152}
+            ]}
+        ]},
+        {"name":"/dev/vdb1","kname":"/dev/vdb1","maj:min":"8:17","type":"part","fstype":"btrfs","uuid":"btrfs-id","mountpoints":["/data/@swap"]},
+        {"name":"/dev/zram0","kname":"/dev/zram0","maj:min":"252:0","type":"disk","fstype":"swap"}
+    ]
+}

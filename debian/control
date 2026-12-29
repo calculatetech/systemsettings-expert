@@ -1,0 +1,55 @@
+Source: plasma-system-extensions
+Section: kde
+Priority: optional
+Maintainer: Plasma System Extensions contributors <maintainers@example.invalid>
+Build-Depends: debhelper-compat (= 13), gettext, cmake, ninja-build, extra-cmake-modules,
+ qt6-base-dev, qt6-declarative-dev, libkf6coreaddons-dev, libkf6kcmutils-dev,
+ libkf6i18n-dev, libkirigami-dev, qml6-module-org-kde-kirigami,
+ qml6-module-org-kde-kcmutils, qml6-module-qtquick-controls,
+ qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+
+Package: plasma-system-extensions
+Architecture: all
+Depends: ${misc:Depends}, kcm-virtualmemory, kcm-hibernation, kcm-disk-encryption, kcm-tpm
+Description: read-only Plasma System Settings extensions
+ This metapackage installs all four inspection pages.
+
+Package: plasma-system-extensions-common
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, util-linux,
+ qml6-module-org-kde-kirigami, qml6-module-org-kde-kcmutils,
+ qml6-module-qtquick-controls, qml6-module-qtquick-layouts,
+ qml6-module-qtqml-workerscript
+Suggests: btrfs-progs
+Description: shared inventory for Plasma System Settings extensions
+ Read Linux storage, memory, resume and TPM information without changing it.
+
+Package: kcm-virtualmemory
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
+ systemsettings | libkf6kcmutils-bin
+Description: inspect active swap and startup settings in Plasma
+ Inspect active swap and startup settings from a read-only System Settings page.
+
+Package: kcm-hibernation
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
+ systemsettings | libkf6kcmutils-bin
+Description: compare resume settings with active swap in Plasma
+ Compare resume settings with active swap from a read-only System Settings page.
+
+Package: kcm-disk-encryption
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
+ systemsettings | libkf6kcmutils-bin
+Description: inspect volumes and encryption mappings in Plasma
+ Inspect volumes and encryption mappings from a read-only System Settings page.
+
+Package: kcm-tpm
+Architecture: any
+Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
+ systemsettings | libkf6kcmutils-bin
+Description: inspect TPM devices and access in Plasma
+ Inspect TPM devices and access from a read-only System Settings page.

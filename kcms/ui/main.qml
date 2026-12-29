@@ -1,0 +1,106 @@
+import QtQuick
+import QtQuick.Controls as Controls
+import QtQuick.Layouts
+import org.kde.kcmutils as KCM
+import org.kde.kirigami as Kirigami
+
+KCM.SimpleKCM {
+    id: page
+    implicitWidth: Kirigami.Units.gridUnit * 36
+    implicitHeight: Kirigami.Units.gridUnit * 30
+
+    Shortcut {
+        sequence: "PgDown"
+        enabled: page.visible && page.flickable.contentHeight > page.flickable.height
+        onActivated: page.flickable.contentY = Math.min(page.flickable.contentHeight - page.flickable.height,
+                                                       page.flickable.contentY + page.flickable.height * 0.9)
+    }
+    Shortcut {
+        sequence: "PgUp"
+        enabled: page.visible && page.flickable.contentHeight > page.flickable.height
+        onActivated: page.flickable.contentY = Math.max(0, page.flickable.contentY - page.flickable.height * 0.9)
+    }
+
+    actions: [
+        Kirigami.Action {
+            text: i18nd("plasma-system-extensions", "Refresh")
+            icon.name: "view-refresh"
+            shortcut: StandardKey.Refresh
+            enabled: !kcm.busy
+            onTriggered: kcm.refresh()
+        }
+    ]
+
+    ColumnLayout {
+        spacing: Kirigami.Units.largeSpacing
+
+        Controls.BusyIndicator {
+            Layout.alignment: Qt.AlignHCenter
+            running: kcm.busy
+            visible: running
+            Accessible.name: i18nd("plasma-system-extensions", "Reading system information")
+        }
+
+        Repeater {
+            model: kcm.sections
+            delegate: ColumnLayout {
+                id: group
+                required property var modelData
+                required property int index
+                Layout.fillWidth: true
+                spacing: Kirigami.Units.smallSpacing
+
+                Kirigami.Separator {
+                    Layout.fillWidth: true
+                    visible: group.index > 0
+                }
+                RowLayout {
+                    Layout.fillWidth: true
+                    Kirigami.Icon {
+                        source: group.modelData.icon
+                        implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                        implicitHeight: implicitWidth
+                        Accessible.ignored: true
+                    }
+                    Kirigami.Heading {
+                        level: 3
+                        activeFocusOnTab: true
+                        onActiveFocusChanged: if (activeFocus) page.ensureVisible(group, 0, 0)
+                        color: activeFocus ? Kirigami.Theme.highlightColor : Kirigami.Theme.textColor
+                        text: group.modelData.title
+                        textFormat: Text.PlainText
+                        wrapMode: Text.Wrap
+                        Layout.fillWidth: true
+                    }
+                }
+                Repeater {
+                    model: group.modelData.rows
+                    delegate: RowLayout {
+                        id: row
+                        required property var modelData
+                        Layout.fillWidth: true
+                        spacing: Kirigami.Units.largeSpacing
+
+                        Controls.Label {
+                            Layout.preferredWidth: Math.min(page.width * 0.32, Kirigami.Units.gridUnit * 12)
+                            Layout.alignment: Qt.AlignTop
+                            visible: text.length > 0
+                            text: row.modelData.label
+                            textFormat: Text.PlainText
+                            font.weight: Font.Medium
+                            wrapMode: Text.Wrap
+                            Accessible.ignored: true
+                        }
+                        Controls.Label {
+                            Layout.fillWidth: true
+                            text: row.modelData.value
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                            Accessible.name: (row.modelData.label + " " + text).trim()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

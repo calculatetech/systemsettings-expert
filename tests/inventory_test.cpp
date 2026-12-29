@@ -1,0 +1,1227 @@
+#include "inventory.h"
+#include <KPluginMetaData>
+#include <KQuickConfigModule>
+#include <KQuickConfigModuleLoader>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQuickItem>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <filesystem>
+
+class Fixture : public Probe
+{
+public:
+    Evidence data;
+    QMap<QString, Mapping> mappings;
+    Evidence collect() const override { return data; }
+    Mapping mapFile(const QString &path) const override { return mappings.value(path); }
+};
+
+static QStringList labels(QQuickItem *item)
+{
+    QStringList result;
+    if (item->isVisible() && item->property("textFormat").isValid()) {
+        const auto text = item->property("text").toString();
+        if (!text.isEmpty())
+            result << text;
+    }
+    for (auto child : item->childItems())
+        result << labels(child);
+    return result;
+}
+
+static QString field(const QStringList &page, const QString &title, const QString &key)
+{
+    for (int i = 0; i < page.size(); ++i) {
+        if (page[i] != title || page.value(i + 1) != "Type")
+            continue;
+        for (int j = i + 1; j < page.size() && page.value(j + 1) != "Type"; ++j)
+            if (page[j] == key)
+                return page.value(j + 1);
+    }
+    return {};
+}
+
+class InventoryTest : public QObject
+{
+    Q_OBJECT
+    Fixture source;
+    KQuickConfigModule *vm, *hib, *disk, *tpm;
+    QStringList memory, sleep, volumes, hardware;
+
+    void refresh()
+    {
+        QSignalSpy changed(&Inventory::instance(), &Inventory::changed);
+        QVERIFY(QMetaObject::invokeMethod(hib, "refresh"));
+        QTRY_VERIFY_WITH_TIMEOUT(changed.count() >= 2 && !Inventory::instance().busy(), 5000);
+        memory = labels(vm->mainUi());
+        sleep = labels(hib->mainUi());
+        volumes = labels(disk->mainUi());
+        hardware = labels(tpm->mainUi());
+        QVERIFY2(memory.contains("Memory overview"), qPrintable(memory.join('|')));
+        QVERIFY(sleep.contains("Resume target"));
+        QVERIFY(!(memory + sleep + volumes + hardware).join(' ').contains("SENTINEL"));
+    }
+
+    void fileSwap()
+    {
+        source.data.swaps.text += "/swap\\040file file 2048 1024 -2\n";
+        source.mappings["/swap file"] = {"/dev/vda1", "ext4", {"1048576", {}}, 16384};
+        source.data.commandLine.text += " resume=UUID=root-id resume_offset=32";
+    }
+
+private Q_SLOTS:
+    void initTestCase()
+    {
+        Inventory::instance(&source);
+        for (auto pair : {qMakePair("virtualmemory", &vm), qMakePair("hibernation", &hib),
+                          qMakePair("diskencryption", &disk), qMakePair("tpm", &tpm)}) {
+            auto metadata = KPluginMetaData::findPluginById("plasma/kcms/systemsettings", "kcm_" + QString(pair.first));
+            QVERIFY(metadata.isValid());
+            auto result = KQuickConfigModuleLoader::loadModule(metadata, this);
+            QVERIFY2(result.plugin, qPrintable(result.errorText));
+            auto module = result.plugin;
+            *pair.second = module;
+            QVERIFY(module->mainUi());
+            QVERIFY(!module->buttons());
+            QVERIFY(!module->needsSave());
+        }
+        QTRY_VERIFY(!Inventory::instance().pages.isEmpty());
+    }
+
+    void init()
+    {
+        source.mappings.clear();
+        source.data = {};
+        QFile blocks("fixtures/blocks.json");
+        QVERIFY(blocks.open(QIODevice::ReadOnly));
+        auto &e = source.data;
+        e.blocks.text = blocks.readAll();
+        e.memory.text = "MemTotal: 8192 kB\nMemAvailable: 4096 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB";
+        e.commandLine.text = "quiet password=SENTINEL";
+        e.swaps.text = "Filename Type Size Used Priority\n";
+        e.resume.text = "0:0";
+        e.offset.text = "0";
+        e.states.text = "freeze mem disk";
+        e.logind.text = "challenge";
+        e.crypttab.text = "safe UUID=luks-id /keys/SENTINEL luks";
+    }
+
+    void empty()
+    {
+        source.data.blocks.text = R"({"blockdevices":[]})";
+        refresh();
+        QVERIFY(memory.contains("No active swap"));
+        QVERIFY(sleep.contains("Blocked"));
+        QVERIFY(volumes.contains("No block devices detected"));
+        QVERIFY(hardware.contains("No TPM detected"));
+        QVERIFY(sleep.contains("challenge") && sleep.contains("Hibernation requires authorization."));
+        QVERIFY(!sleep.contains("Target matches"));
+        source.data.swaps.text = "Filename";
+        refresh();
+        for (const auto &page : {memory, sleep})
+            QVERIFY(page.contains("/proc/swaps — Unknown format"));
+        QVERIFY(!memory.contains("No active swap") && !sleep.contains("Blocked"));
+    }
+
+    void mixed()
+    {
+        auto &e = source.data;
+        e.memory.text = "MemTotal: 8192 kB\nMemAvailable: 5120 kB\nSwapTotal: 4096 kB\nSwapFree: 3072 kB";
+        e.swaps.text += "/dev/vda2 partition 2048 1024 42\n/dev/dm-1 partition 2048 0 -3\n";
+        e.fstab.text = "UUID=swap-id none swap noauto,pri=30 0 0\n/dev/disk/by-uuid/swap-id none swap noauto,pri=30 0 0\n"
+                       "UUID=missing none swap defaults 0 0";
+        e.units << Unit{"/etc/systemd/system/dev-mapper-vg\\x2dswap.swap",
+                        {"[Swap]\nWhat=/dev/mapper/vg-swap\nPriority=9\nOptions=pri=10", {}}, true};
+        e.commandLine.text += " resume=UUID=lv-id";
+        refresh();
+        QCOMPARE(memory.count("Active"), 2);
+        QCOMPARE(memory.count("Inactive"), 1);
+        QCOMPARE(memory.count("UUID=swap-id"), 1);
+        QCOMPARE(memory.count("UUID=lv-id"), 1);
+        QVERIFY(memory.contains("UUID=missing"));
+        QVERIFY(memory.contains("42") && memory.contains("-3"));
+        QVERIFY(memory.contains("fstab, manual (noauto), priority 30"));
+        QVERIFY(memory.join(' ').contains("wanted at startup), priority 10"));
+        QVERIFY(memory.contains("Logical volume"));
+        QVERIFY(memory.join(' ').contains("persistent key configured"));
+        QVERIFY(memory.join(' ').contains("Device missing"));
+        QVERIFY(sleep.contains("Target matches"));
+        QCOMPARE(sleep.value(sleep.indexOf("Swap area") + 1), "/dev/mapper/vg-swap");
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/vda2", "Capacity"), "2.00 MiB");
+            QCOMPARE(field(page, "/dev/mapper/vg-swap", "Capacity"), "2.00 MiB");
+            QCOMPARE(field(page, "/dev/mapper/vg-swap", "Resume role"), "Target matches");
+        }
+        QVERIFY(!sleep.contains("4.00 MiB"));
+        QVERIFY(memory.contains("8.00 MiB") && memory.contains("5.00 MiB") && memory.contains("4.00 MiB"));
+        QCOMPARE(memory.count("1.00 MiB"), 2);
+        const auto originalFstab = e.fstab.text;
+        e.fstab.text += "\n/dev//vda2 none swap pri=28\n/dev/./disk//by-uuid/swap-id none swap pri=29";
+        refresh();
+        const auto startup = field(memory, "/dev/vda2", "Configuration");
+        QVERIFY(startup.contains("priority 28") && startup.contains("priority 29"));
+        QCOMPARE(memory.count("Inactive"), 1);
+        QCOMPARE(sleep.count("Inactive"), 1);
+        e.fstab.text = originalFstab;
+        e.units.first().path.replace("/etc/", "/usr/lib/");
+        e.units.prepend(Unit{"/run/systemd/system/dev-mapper-vg\\x2dswap.swap",
+                             {"[Swap]\nWhat=/dev/mapper/vg-swap\nPriority=19", {}}, false});
+        refresh();
+        const auto configuration = field(memory, "/dev/mapper/vg-swap", "Configuration");
+        QVERIFY(configuration.contains("(temporary), priority 19"));
+        QVERIFY(configuration.contains("(wanted at startup), priority 10"));
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Current priority"), "-3");
+        e.units.removeFirst();
+        e.units.append(Unit{R"(/etc/systemd/system/dev-disk-by\x2duuid-swap\x2did.swap)",
+                            {"[Swap]\nWhat=UUID=swap-id\nPriority=37", {}}, true});
+        refresh();
+        QVERIFY(field(memory, "/dev/vda2", "Configuration").contains("wanted at startup), priority 37"));
+        e.units.last().contents.text.replace("swap-id", "other");
+        refresh();
+        QVERIFY(memory.join(' ').contains("Cannot identify the swap area"));
+        QVERIFY(!field(memory, "/dev/vda2", "Configuration").contains("priority 37"));
+        e.units.removeLast();
+        const auto complete = e.blocks.text;
+        e.blocks.text.replace("\"uuid\":\"btrfs-id\"", "\"uuid\":\"swap-id\"");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "Unknown");
+        QCOMPARE(field(memory, "UUID=swap-id", "Activity"), "Unknown");
+        QCOMPARE(field(memory, "UUID=swap-id", "Configuration"), "fstab, manual (noauto), priority 30");
+        e.blocks.text = complete;
+        e.blocks.text.replace("\"uuid\":\"swap-id\"", "\"uuid\":null");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "Unknown");
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/vda2", "Activity"), "Active");
+            QCOMPARE(field(page, "UUID=swap-id", "Activity"), "Unknown");
+            QCOMPARE(field(page, "/dev/disk/by-uuid/swap-id", "Activity"), "Unknown");
+        }
+        e.blocks.text = complete;
+        e.blocks.text.replace("\"uuid\":\"swap-id\"", "\"uuid\":\"swap-id\",\"label\":\"Swap Disk\"");
+        e.fstab.text += "\nLABEL=\"Swap\\040Disk\" none swap noauto,pri=30\nPARTUUID='part-id' none swap noauto,pri=30";
+        refresh();
+        QCOMPARE(memory.count("Inactive"), 1);
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "fstab, manual (noauto), priority 30");
+        e.fstab.text.replace("noauto", "noauto,auto");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "fstab, at startup, priority 30");
+        e.fstab.text.replace("noauto,auto", "auto,noauto");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "fstab, manual (noauto), priority 30");
+        e.swaps.text = "Filename Type Size Used Priority\n/dev/vda2 partition 3072 1024 42\n/dev/dm-1 partition 1024 0 -3\n";
+        refresh();
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/vda2", "Capacity"), "3.00 MiB");
+            QCOMPARE(field(page, "/dev/mapper/vg-swap", "Capacity"), "1.00 MiB");
+        }
+        QVERIFY(!sleep.contains("4.00 MiB"));
+        QVERIFY(sleep.join(' ').contains("Plaintext swap"));
+        const auto devices = QJsonDocument::fromJson(e.blocks.text.toUtf8()).object()["blockdevices"].toArray();
+        const auto lv = devices[3].toObject()["children"].toArray().first().toObject()["children"].toArray();
+        QJsonObject plain{{"name", "/dev/vdc1"}, {"maj:min", "8:33"}, {"type", "part"}, {"fstype", QJsonValue::Null}, {"children", lv}};
+        for (bool first : {true, false}) {
+            auto mixed = devices;
+            mixed.insert(first ? 0 : mixed.size(), plain);
+            e.blocks.text = QJsonDocument(QJsonObject{{"blockdevices", mixed}}).toJson();
+            refresh();
+            for (const auto &page : {memory, sleep, volumes})
+                QCOMPARE(field(page, "/dev/mapper/vg-swap", "Encryption"), "Unknown");
+            QVERIFY(sleep.join(' ').contains("Some backing devices may be unencrypted"));
+            QVERIFY(sleep.join(' ').contains("Plaintext swap"));
+        }
+        QJsonObject second{{"name", "/dev/vdd1"}, {"maj:min", "8:49"}, {"type", "part"}, {"fstype", QJsonValue::Null}, {"children", lv}};
+        e.blocks.text = QJsonDocument(QJsonObject{{"blockdevices", QJsonArray{plain, second}}}).toJson();
+        refresh();
+        for (const auto &page : {memory, sleep, volumes})
+            QCOMPARE(field(page, "/dev/mapper/vg-swap", "Encryption"), "No encryption detected");
+        QVERIFY(!sleep.join(' ').contains("Some backing devices may be unencrypted"));
+        QJsonObject raid{{"name", "/dev/md0"}, {"maj:min", "9:0"}, {"type", "raid1"}, {"fstype", QJsonValue::Null}, {"children", lv}};
+        plain["children"] = QJsonArray{raid};
+        for (bool encrypted : {false, true}) {
+            QJsonObject member{{"name", "/dev/dm-2"}, {"maj:min", "253:2"}, {"type", encrypted ? "crypt" : "lvm"},
+                               {"fstype", QJsonValue::Null}, {"children", QJsonArray{raid}}};
+            e.blocks.text = QJsonDocument(QJsonObject{{"blockdevices", QJsonArray{plain, member, second}}}).toJson();
+            refresh();
+            for (const auto &page : {memory, sleep, volumes})
+                QCOMPARE(field(page, "/dev/mapper/vg-swap", "Encryption"), encrypted ? "Unknown" : "No encryption detected");
+        }
+        e.blocks.text = QJsonDocument(QJsonObject{{"blockdevices", devices}}).toJson();
+        e.units.first().wanted = false;
+        e.fstab.text.replace("noauto", "auto");
+        e.crypttab.text.clear();
+        refresh();
+        QVERIFY(memory.join(' ').contains("startup unknown"));
+        QVERIFY(memory.contains("fstab, at startup, priority 30"));
+        QVERIFY(memory.join(' ').contains("key lifetime unknown"));
+        e.units.first().contents.text.replace("Priority=9\nOptions=pri=10", "Priority=-1");
+        e.fstab.text.replace("pri=30", "pri=-2");
+        refresh();
+        QVERIFY(field(memory, "/dev/mapper/vg-swap", "Configuration").endsWith("priority automatic"));
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Current priority"), "-3");
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "fstab, at startup, priority Invalid");
+        e.units.first().contents.text = "[Swap]\nWhat=/dev/mapper/vg-swap\nPriority=20\nOptions=pri=10,pri=20";
+        e.fstab.text.replace("pri=-2", "pri=,pri=20");
+        refresh();
+        QVERIFY(field(memory, "/dev/mapper/vg-swap", "Configuration").endsWith("priority 10"));
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "fstab, at startup, priority Invalid");
+        e.units.first().contents.text.replace("pri=10,pri=20", "pri=SENTINEL");
+        refresh();
+        QVERIFY(field(memory, "/dev/mapper/vg-swap", "Configuration").endsWith("priority Invalid"));
+        e.units.first().contents.text = "[Swap]\nWhat=\\\n # comment\n /dev/mapper/vg-swap\nOptions=\\\n; comment\n pri=100";
+        refresh();
+        QVERIFY(field(memory, "/dev/mapper/vg-swap", "Configuration").endsWith("priority 100"));
+        QCOMPARE(memory.count("Inactive"), 1);
+        e.swaps.text += "/swap#1 file 1024 0 -4\n";
+        e.fstab.text += "\n# /ignored none swap defaults\n/swap#1 none swap pri=7 0 0 # SENTINEL";
+        refresh();
+        QCOMPARE(field(memory, "/swap#1", "Configuration"), "fstab, at startup, priority 7");
+        QVERIFY(!memory.contains("/ignored"));
+        e.swaps.text += "/swap%file file 1024 0 -6\n";
+        e.units << Unit{"/etc/systemd/system/swap\\x25file.swap", {"[Swap]\nWhat=/swap%%file", {}}, true};
+        refresh();
+        QVERIFY(field(memory, "/swap%file", "Configuration").contains("wanted at startup"));
+        QVERIFY(!memory.contains("/swap%%file") && !sleep.contains("/swap%%file"));
+        e.units.last().contents.text = "[Swap]\nWhat=/swap%%%H";
+        refresh();
+        QVERIFY(!memory.contains("/swap%%%H") && memory.join(' ').contains("Cannot identify the swap area"));
+        e.units.last().contents.text = "[Swap]\nWhat=/swap#1";
+        refresh();
+        QVERIFY(!field(memory, "/swap#1", "Configuration").contains("wanted at startup"));
+        QVERIFY(memory.join(' ').contains("Cannot identify the swap area"));
+        e.units.last().contents.text = "[Swap]\nPriority=47";
+        refresh();
+        QVERIFY(field(memory, "/swap%file", "Configuration").endsWith("priority 47"));
+        e.units.removeLast();
+        // Use a known path format for the literal fstab, /proc/swaps and unit records.
+        QTemporaryDir dir("/tmp/pseXXXXXX");
+        QVERIFY(dir.isValid());
+        const auto blockLink = dir.filePath("swapdevice");
+        QVERIFY(QFile::link("/dev/null", blockLink));
+        e.blocks.text = complete;
+        e.blocks.text.replace("\"kname\":\"/dev/vda2\"", "\"kname\":\"/dev/null\"");
+        e.fstab.text = blockLink + " none swap pri=25";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Configuration"), "fstab, at startup, priority 25");
+        QVERIFY(!memory.contains(blockLink) && !sleep.contains(blockLink));
+        QFile file(dir.filePath("area"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.close();
+        const auto alias = dir.filePath("alias");
+        QVERIFY(file.link(alias));
+        QTemporaryDir devDir("/dev/shm/pseXXXXXX");
+        QVERIFY(devDir.isValid());
+        const auto devAlias = devDir.filePath("swap");
+        QVERIFY(file.link(devAlias));
+        const auto hardLink = dir.filePath("hard-link +Ü");
+        std::error_code error;
+        std::filesystem::create_hard_link(file.filesystemFileName(), QFile(hardLink).filesystemFileName(), error);
+        QVERIFY(!error);
+        e.swaps.text += file.fileName() + " file 1024 0 -5\n";
+        e.fstab.text += "\n" + alias + " none swap pri=11 0 0";
+        e.fstab.text += "\n" + devAlias + " none swap pri=13 0 0";
+        const auto unit = "tmp-" + dir.path().section('/', -1) + "-hard\\x2dlink\\x20\\x2b\\xc3\\x9c.swap";
+        e.units << Unit{"/etc/systemd/system/" + unit, {"[Swap]\nWhat=" + hardLink, {}}, true};
+        refresh();
+        const auto config = field(memory, file.fileName(), "Configuration");
+        QVERIFY(config.contains("priority 11") && config.contains(unit));
+        QVERIFY(config.contains("priority 13"));
+        QVERIFY(!memory.contains(devAlias) && !sleep.contains(devAlias));
+        QVERIFY(!memory.contains(alias) && !sleep.contains(alias));
+        QVERIFY(!memory.contains(hardLink) && !sleep.contains(hardLink));
+        QTemporaryDir privateDir(dir.filePath("privateXXXXXX"));
+        QVERIFY(privateDir.isValid());
+        const auto hidden = privateDir.filePath("hidden");
+        QVERIFY(file.link(hidden));
+        e.fstab.text += "\n" + hidden + " none swap defaults";
+        QVERIFY(QFile::setPermissions(privateDir.path(), QFileDevice::ReadOwner));
+        const bool denied = !QFile::exists(hidden);
+        refresh();
+        QVERIFY(QFile::setPermissions(privateDir.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        if (denied) {
+            QCOMPARE(field(memory, hidden, "Activity"), "Unknown");
+            QVERIFY(sleep.contains(hidden + " — Permission denied"));
+        }
+        refresh();
+        QVERIFY(!memory.contains(hidden) && !sleep.contains(hidden));
+        e.swaps.text = "Filename Type Size Used Priority\n/swapfile file 1024 0 -2\n";
+        e.fstab.text = "PARTLABEL=swap-part none swap noauto\nUUID=missing none swap\n/swapfile none swap";
+        refresh();
+        QCOMPARE(field(memory, "/swapfile", "Configuration"), "fstab, at startup");
+        QCOMPARE(field(memory, "UUID=missing", "Configuration"), "fstab, at startup");
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/vda2", "Activity"), "Inactive");
+            QCOMPARE(field(page, "/dev/vda2", "Device capacity"), "2.00 MiB");
+            QCOMPARE(field(page, "UUID=missing", "Capacity"), "Unknown");
+        }
+        e.swaps.text += "/swap\\134040file file 1024 0 -3\n";
+        e.fstab.text = R"(/swap\\040file none swap pri=41
+/swap\040file none swap pri=42
+/swap\0431 none swap pri=43)";
+        refresh();
+        QCOMPARE(field(memory, "/swap\\040file", "Activity"), "Active");
+        QCOMPARE(field(memory, "/swap\\040file", "Configuration"), "fstab, at startup, priority 41");
+        QCOMPARE(field(memory, "/swap file", "Configuration"), "fstab, at startup, priority 42");
+        QCOMPARE(field(memory, "/swap\\0431", "Configuration"), "fstab, at startup, priority 43");
+        e.fstab.text.prepend(QStringLiteral("/bad\0path none swap pri=51\n/bad\\040\0path none swap pri=52\n"));
+        refresh();
+        QVERIFY(memory.contains("/etc/fstab — Unknown format") && sleep.contains("/etc/fstab — Unknown format"));
+        QVERIFY(!memory.join(' ').contains("priority 51") && !memory.join(' ').contains("priority 52"));
+        QCOMPARE(field(memory, "/swap\\0431", "Configuration"), "fstab, at startup, priority 43");
+    }
+
+    void ext4()
+    {
+        fileSwap();
+        refresh();
+        for (const auto &page : {memory, sleep}) {
+            QVERIFY(page.contains("/swap file"));
+            QVERIFY(page.contains("UUID=root-id"));
+            QVERIFY(page.contains("Offset mismatch"));
+            QVERIFY(page.contains("64"));
+        }
+        QVERIFY(sleep.contains("resume=UUID=root-id resume_offset=64"));
+        QVERIFY(sleep.contains("Configured offset 32, current offset 64 (kernel pages)."));
+        QVERIFY(sleep.join(' ').contains("Plaintext swap"));
+        auto &e = source.data;
+        const auto name = QStringLiteral("/swap\u00a0file");
+        source.mappings[name] = source.mappings.value("/swap file");
+        e.swaps.text.replace("/swap\\040file", name);
+        e.fstab.text = name + " none swap pri=8";
+        refresh();
+        QCOMPARE(field(memory, name, "Configuration"), "fstab, at startup, priority 8");
+        QCOMPARE(field(sleep, name, "Resume role"), "Offset mismatch");
+        QVERIFY(sleep.contains("resume=UUID=root-id resume_offset=64"));
+        e.swaps.text.replace(name, "/swap\\040file");
+        e.fstab.text.clear();
+        e.commandLine.text = "resume=UUID=root-id resume-offset=64";
+        refresh();
+        QCOMPARE(field(memory, "/swap file", "Resume role"), "Target matches");
+        QVERIFY(sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.commandLine.text = "resume=UUID=root-id resume_offset=32";
+        e.grub.text = "GRUB_CMDLINE_LINUX=resume=UUID=root-id\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet \\\nresume_offset=32\"";
+        refresh();
+        QVERIFY(sleep.contains("Unverified") && !sleep.join(' ').contains("/etc/default/grub differs"));
+        QVERIFY(!sleep.contains("Correction preview"));
+        e.grub.text = "GRUB_CMDLINE_LINUX=resume=UUID=root-id";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs"));
+        e.grub.text.clear();
+        e.offset.text = "128";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("running kernel and configured resume settings differ"));
+        QVERIFY(!sleep.contains("Correction preview") && !memory.contains("Target matches"));
+        e.offset.text = "32";
+        refresh();
+        QVERIFY(sleep.contains("resume=UUID=root-id resume_offset=64"));
+        e.offset.text = "0";
+        e.blocks.text.replace("\"uuid\":\"root-id\"", "\"uuid\":\"root-id\",\"label\":\"Swap Disk\"");
+        e.commandLine.text = "resume=\"LABEL=Swap Disk\" resume_offset=32";
+        e.initResume.text = "RESUME='LABEL=Swap Disk' # literal label";
+        refresh();
+        const auto preview = sleep.value(sleep.indexOf("Correction preview") + 1);
+        QCOMPARE(preview, "resume=\"LABEL=Swap Disk\" resume_offset=64");
+        e.commandLine.text = "resume=LABEL=\"Swap Disk\" resume_offset=32";
+        refresh();
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.commandLine.text = preview;
+        refresh();
+        QCOMPARE(field(memory, "/swap file", "Resume role"), "Target matches");
+        e.commandLine.text.clear();
+        e.blocks.text.replace("Swap Disk", QStringLiteral("Swap\u00a0Disk"));
+        e.initResume.text = QStringLiteral("RESUME='LABEL=Swap\u00a0Disk'");
+        refresh();
+        e.commandLine.text = sleep.value(sleep.indexOf("Correction preview") + 1);
+        QCOMPARE(e.commandLine.text, QStringLiteral("resume=\"LABEL=Swap\u00a0Disk\" resume_offset=64"));
+        refresh();
+        QCOMPARE(field(memory, "/swap file", "Resume role"), "Target matches");
+        e.blocks.text.replace(QStringLiteral("Swap\u00a0Disk"), "Swap Disk");
+        e.blocks.text.replace("Swap Disk", "Swap \\\"Disk\\\"");
+        e.initResume.text = "RESUME='LABEL=Swap \"Disk\"'";
+        e.commandLine.text.clear();
+        refresh();
+        e.commandLine.text = sleep.value(sleep.indexOf("Correction preview") + 1);
+        QCOMPARE(e.commandLine.text, "resume=/dev/vda1 resume_offset=64");
+        refresh();
+        QCOMPARE(field(memory, "/swap file", "Resume role"), "Target matches");
+        e.initResume.text.clear();
+        e.commandLine.text = "other='prefix resume=UUID=root-id resume_offset=12345 suffix'";
+        refresh();
+        QVERIFY(sleep.contains("resume=/dev/vda1 resume_offset=64"));
+        QVERIFY(sleep.contains("Hidden") && sleep.join(' ').contains("Configured offset Hidden"));
+        QVERIFY(!sleep.join(' ').contains("12345") && !sleep.join(' ').contains("resume=UUID=root-id"));
+        e.commandLine.text = "resume=UUID=root-id resume_offset=32";
+        source.data.resume = {{}, "Permission denied"};
+        refresh();
+        QVERIFY(sleep.contains("Unverified") && !sleep.contains("Correction preview"));
+        source.data.resume = {"0:0", {}};
+        source.mappings["/swap file"].position.text = "524288";
+        source.data.offset.text = "invalid";
+        refresh();
+        QVERIFY(sleep.contains("Unverified") && !memory.contains("Target matches"));
+        source.data.offset.text = "0";
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && memory.contains("Target matches"));
+        QVERIFY(sleep.join(' ').contains("Actual resume is untested."));
+        QVERIFY(!sleep.contains("Correction preview") && !memory.contains("Offset mismatch"));
+        source.data.kernelCmdline.text = "resume=UUID=root-id";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/kernel/cmdline differs"));
+        QVERIFY(!sleep.contains("Target matches"));
+        source.data.kernelCmdline.text += " resume_offset=32";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        source.mappings["/swap file"].position = {{}, "Permission denied"};
+        refresh();
+        QVERIFY(sleep.contains("Permission denied") && memory.contains("Permission denied"));
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        QVERIFY(!memory.contains("Target matches"));
+        source.mappings["/swap file"].position = {"524289", {}};
+        refresh();
+        QVERIFY(sleep.contains("Cannot verify a page-aligned offset"));
+        QVERIFY(!sleep.contains("Correction preview"));
+    }
+
+    void ambiguous()
+    {
+        fileSwap();
+        source.data.swaps.text += "/swap2 file 4096 0 -4\n";
+        source.mappings["/swap2"] = {"/dev/vda1", "ext4", {"131072", {}}, 4096};
+        refresh();
+        QCOMPARE(sleep.value(sleep.indexOf("Swap area") + 1), "/swap2");
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/swap2", "Resume role"), "Target matches");
+            QCOMPARE(field(page, "/swap file", "Resume role"), "Configured device");
+        }
+        source.data.commandLine.text.replace("offset=32", "offset=40");
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Several swap areas"));
+        QVERIFY(!memory.contains("Target matches"));
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        source.mappings["/swap2"] = {{}, {}, {{}, "Permission denied"}};
+        refresh();
+        QVERIFY(sleep.contains("Unverified") && !sleep.contains("Correction preview"));
+        QVERIFY(!memory.contains("Target matches") && !sleep.contains("Target matches"));
+        source.mappings["/swap file"] = {{}, {}, {{}, "Permission denied"}};
+        refresh();
+        QVERIFY(sleep.contains("Unverified") && !sleep.join(' ').contains("No active swap matches"));
+        source.data.swaps.text = "Filename Type Size Used Priority\n/a\\012b file 2048 0 1\n/a\\134012b file 2048 0 2\n";
+        source.mappings["/a\nb"] = {"/dev/vda1", "ext4", {"163840", {}}, 4096};
+        source.mappings["/a\\012b"] = {"/dev/vda1", "ext4", {"131072", {}}, 4096};
+        refresh();
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/a\nb", "Resume role"), "Target matches");
+            QCOMPARE(field(page, "/a\\012b", "Physical offset (pages)"), "32");
+        }
+    }
+
+    void volatileSwap()
+    {
+        auto &e = source.data;
+        e.swaps.text += "/dev/zram0 partition 2048 1024 100\n";
+        e.commandLine.text = "resume=/dev/zram0";
+        refresh();
+        QVERIFY(memory.contains("Active") && memory.contains("Compressed RAM (zram)"));
+        QVERIFY(memory.contains("1.00 MiB"));
+        QVERIFY(sleep.join(' ').contains("Use persistent swap on disk"));
+        QVERIFY(!sleep.contains("Target matches"));
+        e.swaps.text += "/dev/dm-1 partition 2048 0 1\n";
+        e.commandLine.text = "resume=/dev/mapper/vg-swap";
+        e.crypttab.text = "safe UUID=luks-id /dev/urandom plain,swap";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("new random key"));
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/zram0", "Resume role"), "Blocked");
+            QCOMPARE(field(page, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        }
+        QVERIFY(!sleep.contains("Target matches"));
+        e.crypttab.text = "safe UUID=luks-id /dev/hwrng plain";
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("new random key") && !sleep.contains("Target matches"));
+        QTemporaryDir keys("/tmp/pseXXXXXX");
+        QVERIFY(keys.isValid());
+        const auto key = keys.filePath("SENTINEL");
+        QVERIFY(QFile::link("/dev/urandom", key));
+        e.crypttab.text = "safe UUID=luks-id " + key + " plain";
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("new random key") && !sleep.contains("Target matches"));
+        e.crypttab.text = R"(safe UUID=luks-id /dev/\165random plain)";
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("new random key") && !sleep.contains("Target matches"));
+        e.crypttab.text = R"(safe UUID=luks-id /dev/\134165random plain)";
+        refresh();
+        QVERIFY(field(memory, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+        QVERIFY(!sleep.join(' ').contains("new random key"));
+        e.crypttab.text = R"(safe PARTLABEL=Disk\101 /dev/\165random plain)";
+        e.blocks.text.replace("encrypted-part", R"(Disk\\101)");
+        refresh();
+        QVERIFY(field(memory, "/dev/mapper/vg-swap", "Encryption").contains("persistent key configured"));
+        QVERIFY(sleep.contains("Target matches"));
+        e.blocks.text.replace(R"(Disk\\101)", "DiskA");
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("new random key") && !sleep.contains("Target matches"));
+        e.blocks.text.replace("DiskA", QStringLiteral("Disk\ufffd"));
+        e.crypttab.text = R"(safe PARTLABEL=Disk\377 /dev/urandom plain)";
+        refresh();
+        QVERIFY(!sleep.join(' ').contains("new random key"));
+        e.crypttab.text = R"(safe PARTLABEL=Disk\357\277\275 /dev/urandom plain)";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("new random key"));
+        e.blocks.text.replace(QStringLiteral("Disk\ufffd"), "Crypt Disk");
+        e.crypttab.text = "safe PARTLABEL=Crypt\\040Disk /dev/urandom plain,swap";
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("new random key") && !sleep.contains("Target matches"));
+        e.blocks.text.replace("Crypt Disk", "encrypted-part");
+        e.crypttab.text = "safe PARTLABEL=encrypted-part /dev/urandom plain,swap";
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("new random key") && !sleep.contains("Target matches"));
+        e.blocks.text.replace("\"uuid\":\"btrfs-id\"", "\"uuid\":\"btrfs-id\",\"partlabel\":\"encrypted-part\"");
+        refresh();
+        for (const auto &page : {memory, sleep, volumes}) {
+            QVERIFY(field(page, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+            QVERIFY(page.contains("Multiple devices match the crypttab source for /dev/mapper/safe."));
+        }
+        QCOMPARE(field(sleep, "/dev/mapper/vg-swap", "Resume role"), "Unverified");
+        e.crypttab.text = "safe UUID=unrelated /dev/urandom plain,swap";
+        refresh();
+        QVERIFY(field(memory, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+        e.crypttab.text = "safe UUID=unrelated none luks";
+        refresh();
+        QVERIFY(field(sleep, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+        for (const auto argument : {"none", "/dev/urandom"}) {
+            e.crypttab.text = QStringLiteral("safe UUID=luks-id %1 luks,keyscript=/SENTINEL").arg(argument);
+            refresh();
+            for (const auto &page : {memory, sleep, volumes})
+                QVERIFY(field(page, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+            e.crypttab.text += ",swap";
+            refresh();
+            QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+            QVERIFY(field(sleep, "/dev/mapper/vg-swap", "Encryption").contains("reformat"));
+        }
+        e.crypttab.text = "safe UUID=luks-id none luks,swap";
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(field(sleep, "/dev/mapper/vg-swap", "Encryption").contains("reformat"));
+        QVERIFY(!sleep.contains("Target matches") && !sleep.join(' ').contains("new random key"));
+        e.crypttab.text += "\nsafe UUID=luks-id none luks";
+        refresh();
+        for (const auto &page : {memory, sleep, volumes}) {
+            QVERIFY(page.join(' ').contains("Multiple entries in /etc/crypttab"));
+            QVERIFY(field(page, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+        }
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Unverified");
+        QVERIFY(!sleep.contains("Target matches"));
+        e.crypttab.text = "safe UUID=luks-id none luks";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        QVERIFY(!sleep.join(' ').contains("Use persistent swap on disk"));
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/zram0", "Resume role"), "Blocked");
+            QCOMPARE(field(page, "/dev/mapper/vg-swap", "Resume role"), "Target matches");
+        }
+        const auto blocks = e.blocks.text;
+        e.blocks.text.replace(R"("type":"lvm")", R"("type":"crypt")")
+            .replace(R"("fstype":"LVM2_member")", R"("fstype":"crypto_LUKS","uuid":"inner-id")");
+        e.crypttab.text = "vg-swap UUID=inner-id none luks";
+        refresh();
+        for (const auto &page : {memory, sleep, volumes})
+            QVERIFY(field(page, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+        e.crypttab.text += "\nsafe UUID=luks-id none luks";
+        refresh();
+        for (const auto &page : {memory, sleep, volumes})
+            QVERIFY(field(page, "/dev/mapper/vg-swap", "Encryption").contains("persistent key configured"));
+        e.blocks.text = blocks;
+        e.swaps.text = "Filename Type Size Used Priority\n/swap file 2048 0 -2\n";
+        source.mappings["/swap"] = {"/dev/mapper/vg-swap", "ext4", {"4096", {}}, 4096};
+        e.commandLine.text = "resume=UUID=lv-id resume_offset=1";
+        for (const auto option : {"tmp", "tmp=ext4", "swap=no"}) {
+            e.crypttab.text = QStringLiteral("safe UUID=luks-id none luks,%1").arg(option);
+            refresh();
+            for (const auto &page : {memory, sleep}) {
+                QCOMPARE(field(page, "/swap", "Resume role"), "Blocked");
+                QVERIFY(field(page, "/swap", "Encryption").contains("reformat"));
+            }
+            QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        }
+        e.crypttab.text = "safe UUID=luks-id none luks";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        source.mappings["/swap"] = {"/dev/zram0", "ext4", {"4096", {}}, 4096};
+        e.commandLine.text = "resume=/dev/zram0 resume_offset=1";
+        refresh();
+        QCOMPARE(field(memory, "/swap", "Type"), "Swap file");
+        QCOMPARE(field(sleep, "/swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("Use persistent swap on disk"));
+        e.blocks.text.replace("/dev/vda3", "/dev/zram1");
+        e.swaps.text = "Filename Type Size Used Priority\n/dev/dm-1 partition 2048 0 1\n";
+        e.commandLine.text = "resume=UUID=lv-id";
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Type"), "Logical volume");
+        QCOMPARE(field(sleep, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("Use persistent swap on disk"));
+        e.blocks.text.replace("/dev/zram1", "/dev/ram1").replace("\"8:3\"", "\"1:1\"");
+        refresh();
+        QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("A RAM disk loses its contents"));
+        QVERIFY(!sleep.join(' ').contains("zram") && !sleep.contains("Target matches"));
+        e.blocks.text.replace("/dev/zram0", "/dev/ram0").replace("\"252:0\"", "\"1:0\"");
+        e.swaps.text = "Filename Type Size Used Priority\n/dev/ram0 partition 2048 0 1\n";
+        e.commandLine.text = "resume=/dev/ram0";
+        refresh();
+        QCOMPARE(field(memory, "/dev/ram0", "Activity"), "Active");
+        QCOMPARE(field(sleep, "/dev/ram0", "Resume role"), "Blocked");
+        QVERIFY(sleep.join(' ').contains("Use persistent swap on disk"));
+        QVERIFY(!sleep.contains("Target matches") && !sleep.join(' ').contains("zram"));
+        e.swaps.text = "Filename Type Size Used Priority\n";
+        e.fstab.text = "/dev/ram0 none swap noauto";
+        refresh();
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/ram0", "Activity"), "Inactive");
+            QCOMPARE(field(page, "/dev/ram0", "Resume role"), "Blocked");
+        }
+    }
+
+    void targets()
+    {
+        auto &e = source.data;
+        e.swaps.text += "/dev/vda2 partition 2048 0 3\n/data/@swap/file file 4096 0 4\n";
+        source.mappings["/data/@swap/file"] = {"/dev/vdb1", "btrfs", {"198122980", {}}, 4096};
+        e.commandLine.text = "other='prefix resume=SENTINEL suffix'";
+        refresh();
+        QVERIFY(sleep.contains("Unverified") && !sleep.contains("Target matches"));
+        e.commandLine.text = "other=prefix' resume=SENTINEL suffix'";
+        e.kernelCmdline.text = "other=prefix'part resume_offset=SENTINEL suffix='joined resume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.contains("Hidden") && sleep.contains("resume=/dev/vda2"));
+        e.kernelCmdline.text.replace("/dev/vda2", "UUID=swap-id");
+        refresh();
+        QVERIFY(sleep.contains("Hidden") && sleep.contains("resume=UUID=swap-id"));
+        e.commandLine.text = "other=don't secret='prefix resume=SENTINEL";
+        e.kernelCmdline.text = "other=don't secret='prefix resume_offset=SENTINEL";
+        refresh();
+        QCOMPARE(sleep.count("Hidden"), 2);
+        for (const auto prefix : {"secret=prefix'", "secret=prefix'part"}) {
+            e.commandLine.text = QStringLiteral("%1 resume=SENTINEL").arg(prefix);
+            e.kernelCmdline.text = QStringLiteral("%1 resume_offset=SENTINEL").arg(prefix);
+            refresh();
+            QCOMPARE(sleep.count("Hidden"), 2);
+        }
+        for (const auto line : {"other=don't resume=/dev/vda2 tag=can't",
+                                "other=don't resume=/dev/vda2 tag=users'",
+                                "other=users' secret='prefix resume=SENTINEL suffix' resume=/dev/vda2",
+                                "other=users' secret='prefix resume=SENTINEL' resume=/dev/vda2",
+                                "other=users' secret='prefix resume=SENTINEL'x resume=/dev/vda2",
+                                "other=users' resume=/dev/vda2 secret='prefix resume=SENTINEL'x",
+                                "secret=prefix' resume=SENTINEL suffix=value' tag='ok' resume=/dev/vda2",
+                                "other=users' foo=bar secret=prefix' resume=SENTINEL suffix' resume=/dev/vda2",
+                                "secret=prefix' foo=bar \"resume=SENTINEL\" suffix=value' resume=/dev/vda2",
+                                "secret=prefix' foo=bar suffix='joined resume=/dev/vda2",
+                                "other=users' foo=bar secret='prefix resume=SENTINEL suffix=value'x resume=/dev/vda2",
+                                "other=users' foo=bar resume=/dev/vda2 secret='prefix resume=SENTINEL suffix=value'x",
+                                "secret=prefix' resume=SENTINEL suffix=value' tag=users' resume=/dev/vda2",
+                                "secret=prefix' resume=SENTINEL suffix=value' 'quiet' resume=/dev/vda2",
+                                "other=users' foo=bar resume=/dev/vda2 secret='prefix suffix=value'",
+                                "other=users' foo=bar secret='prefix resume=SENTINEL ' resume=/dev/vda2",
+                                "secret=prefix' resume=SENTINEL suffix='joined tag='ok' resume=/dev/vda2",
+                                "other=users' \"resume=/dev/vda2\" secret=prefix' resume=SENTINEL suffix'",
+                                "other=users' \"resume=/dev/vda2\" secret=prefix' literal suffix'",
+                                "other=don't secret='prefix resume=SENTINEL suffix' tag=can't resume=/dev/vda2",
+                                "other=don't secret=prefix' resume=SENTINEL suffix' resume=/dev/vda2",
+                                "other=don't secret=prefix'part resume=SENTINEL suffix='joined resume=/dev/vda2",
+                                "other=don't secret=prefix'part resume=SENTINEL suffix='joined resume=/dev/vda2 tag=can't"}) {
+            e.commandLine.text = e.kernelCmdline.text = line;
+            refresh();
+            QCOMPARE(sleep.count("resume=/dev/vda2"), 2);
+            QCOMPARE(sleep.contains("Target matches"), !e.commandLine.text.contains("SENTINEL"));
+        }
+        e.kernelCmdline.text.clear();
+        e.commandLine.text = "resume=PARTUUID=part-id";
+        e.initResume.text = "RESUME=UUID=swap-id\nOTHER=SENTINEL";
+        e.commandLine.text += " resume_offset=\"32 secret=SENTINEL";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("conflicting or invalid resume settings"));
+        QVERIFY(!memory.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.commandLine.text = "resume=PARTUUID=part-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        QCOMPARE(sleep.value(sleep.indexOf("Swap area") + 1), "/dev/vda2");
+        e.initResume.text = "export RESUME=none";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("different resume targets"));
+        QVERIFY(!sleep.contains("Target matches"));
+        e.initResume.text = "export\t RESUME='UUID=swap-id'";
+        e.grub.text = "export GRUB_CMDLINE_LINUX=\"resume=/dev/other\"";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs"));
+        e.grub.text = "export GRUB_CMDLINE_LINUX=\"quiet\" GRUB_CMDLINE_LINUX_DEFAULT=\"resume=/dev/other\"";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Incomplete GRUB command line"));
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.grub.text += "\nGRUB_CMDLINE_LINUX=quiet";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Incomplete GRUB command line"));
+        e.grub.text += "\nGRUB_CMDLINE_LINUX_DEFAULT=resume=/dev/other\nexport GRUB_CMDLINE_LINUX GRUB_CMDLINE_LINUX_DEFAULT";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs"));
+        QVERIFY(!sleep.join(' ').contains("Incomplete GRUB command line"));
+        e.grub.text.replace("/dev/other", "/dev/vda2");
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.grub.text.clear();
+        refresh();
+        QCOMPARE(sleep.value(sleep.indexOf("initramfs-tools") + 1), "UUID=swap-id");
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "export OTHER=SENTINEL RESUME=none";
+        refresh();
+        QCOMPARE(sleep.value(sleep.indexOf("initramfs-tools") + 1), "Unverified");
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.initResume.text += "\nRESUME=none\nRESUME=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=none\nif false; then\n RESUME=UUID=swap-id\nfi";
+        refresh();
+        QCOMPARE(sleep.value(sleep.indexOf("initramfs-tools") + 1), "Unverified");
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.initResume.text = "RESUME=none\nOTHER=x; if false; then\nRESUME=UUID=swap-id\nfi";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.initResume.text = "OTHER='x; if false; then'; NEXT=y\nRESUME=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=UUID=swap-id\nunset OTHER_RESUME";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text += "\nunset RESUME";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.initResume.text = "RESUME=UUID=swap-id\nunset OTHER; export RESUME";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text += "\nunset -f helper; unset RESUME";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.initResume.text = "RESUME=UUID=swap-id\nunset \\\n  RESUME";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        for (const auto removal : {"if true; then unset RESUME; fi", "unset 2>/dev/null RESUME"}) {
+            e.initResume.text = QStringLiteral("RESUME=UUID=swap-id\n") + removal;
+            refresh();
+            QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        }
+        e.initResume.text = "OTHER=\"first\nRESUME=SENTINEL\nlast\"";
+        refresh();
+        QCOMPARE(sleep.value(sleep.indexOf("initramfs-tools") + 1), "Unverified");
+        QVERIFY(!sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=none\nOTHER=prefix\\\nRESUME=UUID=swap-id";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(!sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=UUID=swap-id\nRESU\\\nME=none";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(!sleep.contains("Target matches"));
+        e.initResume.text = "OTHER=prefix\\\\\nRESUME=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "OTHER=prefix\\\nSUFFIX=value\nRESUME=UUID=swap-id";
+        e.grub.text = "OTHER=\"first\nsecond\nthird\"\nGRUB_CMDLINE_LINUX=resume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "OTHER=\"first\nlast\"; if false; then\nRESUME=UUID=swap-id\nfi";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.initResume.text = "OTHER=\"first\nlast\"; # done\nRESUME=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.grub.text = "GRUB_DISTRIBUTOR=`( . /etc/os-release; echo ${NAME} )`\nGRUB_CMDLINE_LINUX=resume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        for (const auto command : {"OTHER=x \\\nreturn;", "OTHER=x return 0", "export BEFORE=y; OTHER=x return 0",
+                                   "OTHER=x >/dev/null return 0"}) {
+            e.initResume.text = QStringLiteral("RESUME=none\n%1\nRESUME=UUID=swap-id").arg(command);
+            refresh();
+            QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        }
+        e.initResume.text = "OTHER=x NEXT=y\nRESUME=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=none\nOTHER=x \\\nNEXT=y;\nRESUME=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=UUID=swap-id\nOTHER=prefix\\\n#suffix RESUME=none";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.initResume.text = "RESUME=UUID=swap-id\nOTHER=prefix \\\n#suffix RESUME=none";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "OTHER=\"first\n" + QStringLiteral("more\n").repeated(4096) + "last\"\nRESUME=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=UUID=swap-id";
+        e.grub.text = "OTHER='first\nGRUB_CMDLINE_LINUX=resume=SENTINEL\nlast'";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Incomplete GRUB command line"));
+        QVERIFY(!sleep.contains("Target matches"));
+        e.initResume.text = "# if false; then\nRESUME=UUID=swap-id\n";
+        e.initResume.text += "true\nOTHER_RESUME=none";
+        e.grub.text = "GRUB_CMDLINE_LINUX=resume=/dev/vda2\ntrue\nOTHER_GRUB_CMDLINE_LINUX=resume=/dev/other";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text += "\ntrue >/dev/null; RESUME=none";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(!sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=UUID=swap-id";
+        e.grub.text += "\nif false; then GRUB_CMDLINE_LINUX=resume=/dev/other; fi";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Incomplete GRUB command line"));
+        QVERIFY(!sleep.contains("Target matches"));
+        e.grub.text = "if true; then\n GRUB_CMDLINE_LINUX=resume=/dev/vda2\nfi";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Incomplete GRUB command line"));
+        QVERIFY(!memory.contains("Target matches"));
+        e.grub.text.clear();
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.initResume.text = "RESUME=UUID=swap-id;";
+        e.grub.text = "GRUB_CMDLINE_LINUX=\"resume=/dev/vda2\"; # SENTINEL";
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && sleep.contains("resume=/dev/vda2"));
+        e.grub.text.clear();
+        for (const auto invalid : {"RESUME=UUID=swap-id;OTHER=SENTINEL", "RESUME=UUID=swap-id>SENTINEL"}) {
+            e.initResume.text = invalid;
+            refresh();
+            QVERIFY(sleep.join(' ').contains("conflicting or invalid resume settings"));
+            QVERIFY(!memory.contains("Target matches") && !sleep.contains("Correction preview"));
+        }
+        e.initResume.text = "RESUME=\"$(lookup --token SENTINEL)\"";
+        refresh();
+        QCOMPARE(sleep.value(sleep.indexOf("initramfs-tools") + 1), "Unverified");
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.initResume.text = "RESUME=UUID=swap-id";
+        for (const auto line : {"quiet secret=SENTINEL", "", "# resume=SENTINEL", "resume_offset=0"}) {
+            e.kernelCmdline.text = line;
+            refresh();
+            QVERIFY(sleep.join(' ').contains("/etc/kernel/cmdline differs"));
+            QVERIFY(!memory.contains("Target matches") && !sleep.contains("Correction preview"));
+        }
+        e.kernelCmdline.text.clear();
+        const auto blocks = e.blocks.text;
+        for (const auto fields : {R"("type":"part")", R"("fstype":"swap")", R"("type":"part","fstype":null)"}) {
+            e.blocks.text = blocks;
+            e.blocks.text.replace(R"("type":"part","fstype":"swap")", fields);
+            refresh();
+            const bool valid = QString(fields).endsWith("null");
+            for (const auto &page : {memory, sleep, volumes}) {
+                QCOMPARE(page.contains("Incomplete block device information from lsblk."), !valid);
+                QCOMPARE(field(page, "/dev/vda2", "Encryption"), "Unknown");
+            }
+            for (const auto &page : {memory, sleep})
+                QCOMPARE(field(page, "/dev/vda2", "Resume role"), valid ? "Target matches" : "Unverified");
+            QVERIFY(!sleep.contains("Correction preview"));
+        }
+        e.blocks.text = blocks;
+        e.commandLine.text = "resume=PARTLABEL=swap-part";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Target matches");
+        e.blocks.text.replace("encrypted-part", "swap-part");
+        refresh();
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.blocks.text.replace("swap-part", "Swap Partition");
+        e.commandLine.text = "resume=/dev/disk/by-partlabel/Swap\\x20Partition";
+        refresh();
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.blocks.text.replace("\"uuid\":\"luks-id\",\"partlabel\":\"Swap Partition\"", "\"uuid\":\"luks-id\"");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Target matches");
+        e.commandLine.text = R"(resume="/dev/disk/by-partlabel/Swap Partition")";
+        refresh();
+        QVERIFY(!sleep.contains("Target matches"));
+        e.commandLine.text = R"(resume="PARTLABEL=Swap Partition")";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Target matches");
+        e.blocks.text.replace("Swap Partition", QStringLiteral("Swap\ufffd"));
+        e.commandLine.text = R"(resume=/dev/disk/by-partlabel/Swap\xff)";
+        refresh();
+        QVERIFY(!sleep.contains("Target matches"));
+        e.commandLine.text = R"(resume=/dev/disk/by-partlabel/Swap\xef\xbf\xbd)";
+        refresh();
+        QVERIFY(!sleep.contains("Target matches"));
+        e.commandLine.text = QStringLiteral("resume=/dev/disk/by-partlabel/Swap\ufffd");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Target matches");
+        e.blocks.text.replace(QStringLiteral("Swap\ufffd"), "Swap Partition");
+        e.commandLine.text = "resume=PARTUUID=part-id";
+        e.commandLine.text.prepend("other=\"prefix resume=SENTINEL noresume suffix\" ");
+        e.grub.text = "GRUB_CMDLINE_LINUX=\"other=\\\"prefix resume=SENTINEL suffix\\\" resume=/dev/vda2\"";
+        e.kernelCmdline.text = "other='prefix resume_offset=SENTINEL suffix' resume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/kernel/cmdline differs") && !sleep.contains("Target matches"));
+        e.kernelCmdline.text = "other='prefix noresume suffix' resume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/kernel/cmdline differs") && !sleep.contains("Target matches"));
+        e.kernelCmdline.text = "other=\"prefix resume_offset=SENTINEL noresume suffix\" resume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && !sleep.contains("Disabled"));
+        e.grub.text = "GRUB_CMDLINE_LINUX='other=foo\\\" resume=UUID=lv-id'";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs") && !sleep.contains("Target matches"));
+        e.grub.text = "GRUB_CMDLINE_LINUX=\"other=prefix' resume=SENTINEL suffix' resume=/dev/vda2\"";
+        refresh();
+        QVERIFY(sleep.contains("/etc/default/grub") && sleep.contains("Target matches"));
+        e.grub.text = "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet secret=SENTINEL resume=UUID=swap-id\"";
+        e.kernelCmdline.text = "root=UUID=root-id secret=SENTINEL resume=UUID=lv-id";
+        refresh();
+        QVERIFY(sleep.contains("/etc/default/grub") && sleep.contains("/etc/kernel/cmdline"));
+        QVERIFY(sleep.join(' ').contains("/etc/kernel/cmdline differs"));
+        QVERIFY(!sleep.contains("Target matches"));
+        e.kernelCmdline.text = "resume=/dev/disk/by-label/Swap\\x20Disk";
+        refresh();
+        QVERIFY(sleep.contains("resume=/dev/disk/by-label/Swap\\x20Disk"));
+        e.kernelCmdline.text.prepend("other=don't ");
+        refresh();
+        QVERIFY(sleep.contains("Hidden") && sleep.join(' ').contains("/etc/kernel/cmdline differs"));
+        e.blocks.text.replace("\"uuid\":\"swap-id\"", "\"uuid\":\"swap-id\",\"label\":\"Swap Disk\"");
+        refresh();
+        QVERIFY(sleep.contains("resume=/dev/disk/by-label/Swap\\x20Disk"));
+        QVERIFY(sleep.contains("Target matches"));
+        e.blocks.text.replace(",\"label\":\"Swap Disk\"", "");
+        e.kernelCmdline.text = "  # resume=SENTINEL\nresume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.grub.text = "GRUB_CMDLINE_LINUX=\"quiet resume=UUID=swap-id other=a#b\" # resume=SENTINEL";
+        refresh();
+        QVERIFY(sleep.contains("/etc/default/grub") && sleep.contains("Target matches"));
+        e.grub.text.replace("UUID=swap-id", "UUID=lv-id");
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs"));
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.grub.text = "GRUB_CMDLINE_LINUX=quiet\\ resume=UUID=lv-id";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs"));
+        QVERIFY(!sleep.contains("Target matches"));
+        e.grub.text = "GRUB_CMDLINE_LINUX_DEFAULT=\"resume=UUID=lv-id\"\nGRUB_CMDLINE_LINUX=\"quiet --\"";
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && !sleep.contains("/etc/default/grub"));
+        e.grub.text.replace("quiet --", "quiet");
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs") && !sleep.contains("Target matches"));
+        e.grub.text = "EXTRA=noresume\nGRUB_CMDLINE_LINUX_DEFAULT=\"quiet $EXTRA\"";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(sleep.join(' ').contains("Check the generated boot entry") && !sleep.contains("Target matches"));
+        e.grub.text = "GRUB_CMDLINE_LINUX=noresume\nGRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX quiet\"";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Check the generated boot entry"));
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.grub.text.remove("$GRUB_CMDLINE_LINUX ");
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        for (const auto &setting : {"GRUB_CMDLINE_LINUX=\"quiet --\"\nGRUB_CMDLINE_LINUX_DEFAULT=\"$GRUB_CMDLINE_LINUX_DEFAULT splash\"",
+                                    "GRUB_CMDLINE_LINUX='other=$GRUB_CMDLINE_LINUX resume=/dev/vda2'",
+                                    "GRUB_CMDLINE_LINUX=\"other=\\$GRUB_CMDLINE_LINUX resume=/dev/vda2\""}) {
+            e.grub.text = setting;
+            refresh();
+            QVERIFY(sleep.contains("Target matches") && !sleep.join(' ').contains("Check the generated boot entry"));
+        }
+        e.grub.text = "GRUB_CMDLINE_LINUX_DEFAULT=\"quiet \\\nnoresume\"";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Incomplete GRUB command line"));
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(!sleep.contains("Target matches") && !sleep.contains("Correction preview"));
+        e.grub.text.prepend("GRUB_CMDLINE_LINUX=noresume\n");
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Incomplete GRUB command line"));
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs") && !sleep.contains("Target matches"));
+        e.grub.text.replace("LINUX=noresume", "LINUX=\"quiet --\"");
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && !sleep.contains("/etc/default/grub"));
+        e.grub.text.clear();
+        e.kernelCmdline.text.clear();
+        e.commandLine.text = "resume=UUID=btrfs-id resume_offset=42";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("different resume targets"));
+        QVERIFY(!sleep.contains("Correction preview"));
+        e.initResume.text.clear();
+        refresh();
+        QVERIFY(sleep.contains("resume=UUID=btrfs-id resume_offset=198122980"));
+        source.mappings["/data/@swap/file"].position = {{}, "btrfs unavailable"};
+        refresh();
+        QVERIFY(sleep.contains("btrfs unavailable") && !sleep.contains("Correction preview"));
+        source.mappings["/data/@swap/file"] = {{}, "btrfs", {{}, "ambiguous Btrfs member"}, 4096};
+        refresh();
+        QVERIFY(sleep.contains("ambiguous Btrfs member") && sleep.contains("Unverified"));
+        QVERIFY(!sleep.contains("Correction preview") && !memory.contains("UUID=btrfs-id"));
+        source.mappings["/data/@swap/file"].device = "/dev/vdb1";
+        e.commandLine.text = "resume=UUID=absent";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("Cannot identify UUID=absent"));
+        e.commandLine.text = "resume=UUID=root-id";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("No active swap matches UUID=root-id"));
+        e.swaps.text += "/dev/unknown partition 1024 0 1\n";
+        refresh();
+        QVERIFY(sleep.contains("Unverified") && !sleep.join(' ').contains("No active swap matches"));
+        e.swaps.text.remove("/dev/unknown partition 1024 0 1\n");
+        for (const auto flag : {"noresume", "nohibernate", "hibernate=no", "hibernate=noresume", "noresume=1", "nohibernate=SENTINEL",
+                                "hibernate=noresume,nocompress", "hibernate=noSENTINEL"}) {
+            e.commandLine.text = QStringLiteral("other=don't %1 resume=UUID=swap-id").arg(flag);
+            refresh();
+            QVERIFY(sleep.contains("Disabled") && !sleep.contains("Target matches"));
+        }
+        e.commandLine.text = QStringLiteral("quiet \ufeffnoresume resume=UUID=swap-id");
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && !sleep.contains("Disabled"));
+        e.commandLine.text = "hibernate=nocompress,noresume resume=UUID=swap-id";
+        e.kernelCmdline.text = "hibernate=noresume resume=UUID=swap-id";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/kernel/cmdline differs") && !sleep.contains("Target matches"));
+        e.kernelCmdline.text.clear();
+        refresh();
+        QVERIFY(sleep.contains("Target matches") && !sleep.contains("Disabled"));
+        e.blocks.text.replace("\"uuid\":\"swap-id\"", QStringLiteral("\"uuid\":\"swap-id\",\"label\":\"Swap\u2003Disk\""));
+        e.blocks.text.replace("\"uuid\":\"lv-id\"", "\"uuid\":\"lv-id\",\"label\":\"Swap\"");
+        e.commandLine.text = QStringLiteral("resume=LABEL=Swap\u2003Disk");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Target matches");
+        QCOMPARE(sleep.value(sleep.indexOf("Swap area") + 1), "/dev/vda2");
+        e.commandLine.text.clear();
+        for (auto *sourceFile : {&e.commandLine, &e.initResume}) {
+            sourceFile->error = "Permission denied";
+            refresh();
+            QVERIFY(sleep.contains("Unverified") && !sleep.join(' ').contains("No static target"));
+            sourceFile->error.clear();
+        }
+        refresh();
+        QVERIFY(sleep.join(' ').contains("No static target"));
+        e.commandLine.text = "resume_offset=64";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("A resume offset needs a device"));
+        QVERIFY(!sleep.join(' ').contains("No static target"));
+        e.commandLine.text.clear();
+        for (const auto &arg : {"resume=", "resume_offset=0"}) {
+            e.kernelCmdline.text = arg;
+            refresh();
+            QVERIFY(sleep.join(' ').contains("conflicting or invalid resume settings"));
+            e.kernelCmdline.text.clear();
+            e.grub.text = QStringLiteral("GRUB_CMDLINE_LINUX=%1").arg(arg);
+            refresh();
+            QVERIFY(sleep.join(' ').contains("conflicting or invalid resume settings"));
+            e.grub.text.clear();
+        }
+        e.resume.text = "8:2";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.offset = {{}, "Permission denied"};
+        e.grub.text = "GRUB_CMDLINE_LINUX=\"resume=/dev/vda2 resume_offset=17\"";
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        QVERIFY(sleep.contains("Permission denied") && !sleep.join(' ').contains("conflicting or invalid"));
+        e.grub.text += "\nGRUB_CMDLINE_LINUX_DEFAULT=resume_offset=42";
+        refresh();
+        QVERIFY(sleep.join(' ').contains("conflicting or invalid resume settings"));
+        QVERIFY(!sleep.join(' ').contains("/etc/default/grub differs"));
+        e.grub.text.replace("42", "017");
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Resume role"), "Unverified");
+        e.offset = {"0", {}};
+        refresh();
+        QVERIFY(sleep.join(' ').contains("/etc/default/grub differs"));
+        e.grub.text.clear();
+        e.initResume.text = "RESUME=none";
+        e.logind.text = "no";
+        e.states.text = "freeze mem";
+        refresh();
+        QVERIFY(!sleep.contains("Target matches"));
+        QVERIFY(sleep.join(' ').contains("running kernel and configured resume settings differ"));
+        QVERIFY(sleep.contains("Unsupported") && sleep.join(' ').contains("logind does not offer hibernation"));
+    }
+
+    void devices()
+    {
+        source.data.tpms << Tpm{"/dev/tpmrm0", {"2", {}}, "Device permissions allow access"};
+        refresh();
+        QCOMPARE(volumes.count("UUID=root-id"), 1);
+        QVERIFY(volumes.contains("/") && volumes.contains("UUID=luks-id") && volumes.contains("UUID=lv-id"));
+        QCOMPARE(field(volumes, "/dev/vda1", "Encryption"), "No encryption detected");
+        QCOMPARE(field(volumes, "/dev/vda3", "Encryption"), "LUKS container");
+        QCOMPARE(field(volumes, "/dev/vda3", "Unlock"), "/dev/mapper/safe");
+        QCOMPARE(field(volumes, "/dev/mapper/vg-swap", "Backed by"), "/dev/mapper/safe");
+        source.data.blocks.text.replace("\"ext4\"", "\"BitLocker\"").replace("\"btrfs\"", "\"cs_fvault2\"");
+        refresh();
+        for (const auto &path : {"/dev/vda1", "/dev/vdb1"}) {
+            QCOMPARE(field(volumes, path, "Encryption"), "Encrypted container");
+            QVERIFY(field(volumes, path, "Unlock").isEmpty());
+        }
+        source.data.blocks.text.replace("\"type\":\"lvm\"", "\"type\":\"crypt\"");
+        refresh();
+        QVERIFY(field(volumes, "/dev/mapper/safe", "Encryption").contains("persistent key configured"));
+        QVERIFY(field(volumes, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+        QVERIFY(hardware.contains("/dev/tpmrm0") && hardware.contains("2"));
+        source.data.tpms.first().access = "Permission denied";
+        refresh();
+        QVERIFY(hardware.contains("Permission denied") && !hardware.contains("No TPM detected"));
+    }
+
+    void inaccessible()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        const auto missing = Probe().mapFile(dir.filePath("missing"));
+        QVERIFY(missing.device.isEmpty() && missing.filesystem.isEmpty());
+        QCOMPARE(missing.position.error, "Unavailable");
+        fileSwap();
+        auto &e = source.data;
+        e.blocks = {{}, "Cannot start /usr/bin/lsblk"};
+        e.fstab = {{}, "Permission denied"};
+        e.logind = {{}, "Cannot contact systemd-logind"};
+        e.tpmError = "Permission denied";
+        refresh();
+        for (const auto &page : {memory, sleep, volumes})
+            QVERIFY(page.contains("Cannot start /usr/bin/lsblk"));
+        QVERIFY(memory.join(' ').contains("Permission denied"));
+        QVERIFY(sleep.contains("Cannot contact systemd-logind"));
+        QVERIFY(hardware.contains("Permission denied"));
+        QVERIFY(!sleep.contains("Correction preview"));
+        e.fstab = {"UUID=swap-id none swap defaults", {}};
+        e.swaps.text += "/dev/vda2 partition 2048 0 3\n";
+        refresh();
+        for (const auto &page : {memory, sleep}) {
+            QCOMPARE(field(page, "/dev/vda2", "Activity"), "Active");
+            QCOMPARE(field(page, "UUID=swap-id", "Activity"), "Unknown");
+        }
+        e.swaps = {{}, "Permission denied"};
+        e.blocks = {"invalid", {}};
+        e.memory = {"SwapTotal: invalid kB", {}};
+        refresh();
+        QVERIFY(!memory.contains("No active swap") && !memory.contains("0 bytes"));
+        QVERIFY(volumes.join(' ').contains("Cannot interpret"));
+        QVERIFY(!volumes.contains("No block devices detected"));
+        e.commandLine.text = "resume=/dev/vda2";
+        e.fstab = {"/dev/vda2 none swap pri=SENTINEL", {}};
+        e.swaps = {"Filename Type Size Used Priority\n/dev/vda2 partition -1 42 3", {}};
+        refresh();
+        QVERIFY(memory.contains("Incomplete swap record in /proc/swaps."));
+        QVERIFY(!memory.contains("Inactive") && !memory.contains("No active swap"));
+        QVERIFY(sleep.join(' ').contains("Cannot compare the target"));
+        QVERIFY(!sleep.join(' ').contains("No active swap matches"));
+        e.swaps = {"Filename Type Size Used Priority\n/dev/vda2 partition 1024 0 3\n", "Skipped entries with invalid UTF-8."};
+        refresh();
+        QCOMPARE(field(memory, "/dev/vda2", "Activity"), "Active");
+        QVERIFY(sleep.join(' ').contains("invalid UTF-8") && !sleep.contains("Target matches"));
+    }
+};
+
+QTEST_MAIN(InventoryTest)
+#include "inventory_test.moc"

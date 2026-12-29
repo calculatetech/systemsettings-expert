@@ -1,0 +1,436 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: plasma-system-extensions 0.1.0\n"
+"PO-Revision-Date: 2026-12-28 18:00+0000\n"
+"Last-Translator: Plasma System Extensions contributors\n"
+"Language-Team: German\n"
+"Language: de\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+
+msgid "Incomplete block device information from lsblk."
+msgstr "Unvollständige Geräteinformationen von lsblk."
+
+msgid "Multiple devices match the crypttab source for %1."
+msgstr "Die in crypttab angegebene Quelle für %1 passt zu mehreren Geräten."
+
+msgid "Multiple entries in /etc/crypttab define the same mapping. Check for duplicates."
+msgstr "Mehrere Einträge in /etc/crypttab definieren dieselbe Zuordnung. Prüfen Sie die Datei auf doppelte Einträge."
+
+msgid "Cannot interpret the block device list from lsblk."
+msgstr "Die Liste der Blockgeräte von lsblk kann nicht ausgewertet werden."
+
+msgid "Unknown physical offset"
+msgstr "Physischer Versatz unbekannt"
+
+msgid "Cannot verify a page-aligned offset"
+msgstr "Seitenausrichtung des Versatzes kann nicht geprüft werden"
+
+msgid "Unknown format"
+msgstr "Unbekanntes Format"
+
+msgid "Incomplete swap record in /proc/swaps."
+msgstr "Unvollständiger Eintrag in /proc/swaps."
+
+msgid "Skipped entries with invalid UTF-8."
+msgstr "Einträge mit ungültiger UTF-8-Kodierung wurden übersprungen."
+
+msgid "automatic"
+msgstr "automatisch"
+
+msgid "Invalid"
+msgstr "Ungültig"
+
+msgid "manual (noauto)"
+msgstr "manuell (noauto)"
+
+msgid "at startup"
+msgstr "beim Systemstart"
+
+msgid "fstab, %1"
+msgstr "fstab, %1"
+
+msgid ", priority %1"
+msgstr ", Priorität %1"
+
+msgid "Cannot identify the swap area in %1."
+msgstr "Der Auslagerungsbereich in %1 kann nicht ermittelt werden."
+
+msgid " (generated)"
+msgstr " (generiert)"
+
+msgid " (temporary)"
+msgstr " (vorübergehend)"
+
+msgid " (wanted at startup)"
+msgstr " (beim Systemstart angefordert)"
+
+msgid " (startup unknown)"
+msgstr " (Startverhalten unbekannt)"
+
+msgid "No stable identifier reported"
+msgstr "Keine dauerhafte Kennung gemeldet"
+
+msgid "Unknown"
+msgstr "Unbekannt"
+
+msgid "Incomplete information"
+msgstr "Unvollständige Informationen"
+
+msgid "Encrypted with a new random key at each boot"
+msgstr "Bei jedem Start mit einem neuen Zufallsschlüssel verschlüsselt"
+
+msgid "The %1 option in crypttab can reformat this encrypted device at startup."
+msgstr "Die Option %1 in crypttab kann dieses verschlüsselte Gerät beim Start neu formatieren."
+
+msgid "LUKS mapping, persistent key configured. Early unlock is unverified."
+msgstr "LUKS-Zuordnung mit dauerhaftem Schlüssel. Frühe Entsperrung ungeprüft."
+
+msgid "Encrypted mapping, key lifetime unknown"
+msgstr "Verschlüsselte Zuordnung, Gültigkeitsdauer des Schlüssels unbekannt"
+
+msgid "LUKS container"
+msgstr "LUKS-Container"
+
+msgid "Encrypted container"
+msgstr "Verschlüsselter Container"
+
+msgid "No encryption detected"
+msgstr "Keine Verschlüsselung erkannt"
+
+msgid "Compressed RAM (zram)"
+msgstr "Komprimierter Arbeitsspeicher (zram)"
+
+msgid "Swap file"
+msgstr "Auslagerungsdatei"
+
+msgid "Block device not identified"
+msgstr "Blockgerät nicht identifiziert"
+
+msgid "Logical volume"
+msgstr "Logisches Volume"
+
+msgid "Partition"
+msgstr "Partition"
+
+msgid "Resume target"
+msgstr "Quelle für die Wiederaufnahme"
+
+msgid "Kernel arguments"
+msgstr "Kernel-Parameter"
+
+msgid "Incomplete GRUB command line. Check the generated boot entry."
+msgstr "Die GRUB-Befehlszeile ist unvollständig. Prüfen Sie den erzeugten Starteintrag."
+
+msgid "GRUB refers to another command line. Check the generated boot entry."
+msgstr "GRUB verweist auf eine weitere Befehlszeile. Prüfen Sie den erzeugten Starteintrag."
+
+msgid "No resume arguments"
+msgstr "Keine Parameter zur Wiederaufnahme"
+
+msgid "initramfs-tools"
+msgstr "initramfs-tools"
+
+msgid "No explicit RESUME in conf.d/resume"
+msgstr "Kein expliziter RESUME-Eintrag in conf.d/resume"
+
+msgid "Kernel device"
+msgstr "Gerät laut Kernel"
+
+msgid "Kernel offset (pages)"
+msgstr "Versatz laut Kernel (Seiten)"
+
+msgid "Warning"
+msgstr "Warnung"
+
+msgid "%1 differs from the current resume settings. Check which boot entry is in use."
+msgstr "%1 weicht von den aktuellen Einstellungen zur Wiederaufnahme ab. Prüfen Sie den verwendeten Starteintrag."
+
+msgid "The kernel arguments and initramfs-tools specify different resume targets."
+msgstr "Die Kernel-Parameter und initramfs-tools geben unterschiedliche Quellen für die Wiederaufnahme an."
+
+msgid "The running kernel and configured resume settings differ."
+msgstr "Die Einstellungen des laufenden Kernels weichen von der Konfiguration zur Wiederaufnahme ab."
+
+msgid "Disabled"
+msgstr "Deaktiviert"
+
+msgid "Review the boot arguments and initramfs resume settings before using hibernation."
+msgstr "Prüfen Sie vor dem Ruhezustand die Startparameter und die Einstellungen zur Wiederaufnahme im Initramfs."
+
+msgid "Resolve conflicting or invalid resume settings before choosing an offset."
+msgstr "Beheben Sie widersprüchliche oder ungültige Einstellungen zur Wiederaufnahme, bevor Sie den Versatz wählen."
+
+msgid "Selection"
+msgstr "Auswahl"
+
+msgid "A resume offset needs a device. Check the boot arguments and initramfs settings."
+msgstr "Ein Abbildversatz benötigt ein Gerät. Prüfen Sie die Startparameter und die initramfs-Einstellungen."
+
+msgid "No static target detected. Check automatic resume support in the boot environment."
+msgstr "Keine feste Quelle erkannt. Prüfen Sie, ob die Startumgebung die automatische Wiederaufnahme unterstützt."
+
+msgid "Configured device"
+msgstr "Konfiguriertes Gerät"
+
+msgid "Unverified"
+msgstr "Ungeprüft"
+
+msgid "Hidden"
+msgstr "Ausgeblendet"
+
+msgid "Cannot compare the target with active swap. Check /proc/swaps."
+msgstr "Kein Vergleich mit aktivem Auslagerungsspeicher möglich. Prüfen Sie /proc/swaps."
+
+msgid "No active swap matches %1. Check the device identifier and activation."
+msgstr "Kein aktiver Auslagerungsbereich entspricht %1. Prüfen Sie die Gerätekennung und die Aktivierung."
+
+msgid "Several swap areas share this device. Verify the intended file and its physical offset."
+msgstr "Mehrere Auslagerungsbereiche verwenden dieses Gerät. Prüfen Sie die gewünschte Datei und ihren physischen Versatz."
+
+msgid "Swap area"
+msgstr "Auslagerungsbereich"
+
+msgid "Blocked"
+msgstr "Blockiert"
+
+msgid "This swap area cannot reliably retain a readable image across a restart."
+msgstr "Dieser Auslagerungsbereich kann ein Speicherabbild über einen Neustart hinweg nicht zuverlässig lesbar halten."
+
+msgid "Check device identity, configuration access and the physical mapping."
+msgstr "Prüfen Sie die Gerätekennung, den Zugriff auf die Konfiguration und die physische Zuordnung."
+
+msgid "Offset mismatch"
+msgstr "Abweichender Versatz"
+
+msgid "Configured offset %1, current offset %2 (kernel pages)."
+msgstr "Konfigurierter Versatz %1, aktueller Versatz %2 (Kernel-Seiten)."
+
+msgid "Correction preview"
+msgstr "Korrekturvorschau"
+
+msgid "Review the boot parameters and initramfs with an administrator. This preview changes nothing."
+msgstr "Prüfen Sie die Startparameter und das initramfs mit der Systemverwaltung. Die Vorschau ändert nichts."
+
+msgid "Target matches"
+msgstr "Quelle stimmt überein"
+
+msgid "The device and offset agree. Actual resume is untested."
+msgstr "Gerät und Versatz stimmen überein. Die Wiederaufnahme wurde nicht getestet."
+
+msgid "Memory overview"
+msgstr "Speicherübersicht"
+
+msgid "Physical memory"
+msgstr "Arbeitsspeicher"
+
+msgid "Available memory"
+msgstr "Verfügbarer Speicher"
+
+msgid "Total swap"
+msgstr "Auslagerungsspeicher gesamt"
+
+msgid "Used swap"
+msgstr "Belegter Auslagerungsspeicher"
+
+msgid "Linux uses higher swap priorities first. Startup settings can differ from current use."
+msgstr "Linux verwendet zuerst Bereiche mit höherer Priorität. Die Startkonfiguration kann vom aktuellen Zustand abweichen."
+
+msgid "Incomplete memory figures in /proc/meminfo."
+msgstr "Unvollständige Speicherangaben in /proc/meminfo."
+
+msgid "Hibernation support"
+msgstr "Unterstützung für den Ruhezustand"
+
+msgid "Kernel sleep states"
+msgstr "Energiesparzustände des Kernels"
+
+msgid "Unsupported"
+msgstr "Nicht unterstützt"
+
+msgid "The kernel does not list disk sleep."
+msgstr "Der Kernel führt den Ruhezustand (disk) nicht auf."
+
+msgid "logind CanHibernate"
+msgstr "logind CanHibernate"
+
+msgid "No active swap"
+msgstr "Kein aktiver Auslagerungsspeicher"
+
+msgid "Use persistent swap on disk. The same data and any required unlock key must survive a restart."
+msgstr "Verwenden Sie dauerhaften Auslagerungsspeicher auf einem Datenträger. Die Daten und der gegebenenfalls benötigte Schlüssel müssen nach einem Neustart noch verfügbar sein."
+
+msgid "A hibernation image must fit in one swap area. Capacity alone cannot confirm that resume works."
+msgstr "Das Speicherabbild muss in einen einzigen Auslagerungsbereich passen. Die Kapazität allein garantiert keine erfolgreiche Wiederaufnahme."
+
+msgid "Type"
+msgstr "Typ"
+
+msgid "Activity"
+msgstr "Aktivität"
+
+msgid "Active"
+msgstr "Aktiv"
+
+msgid "Inactive"
+msgstr "Inaktiv"
+
+msgid "Device"
+msgstr "Gerät"
+
+msgid "Identifier"
+msgstr "Kennung"
+
+msgid "Device missing or unavailable. Check the disk and its identifier."
+msgstr "Gerät fehlt oder ist nicht verfügbar. Prüfen Sie den Datenträger und seine Kennung."
+
+msgid "Filesystem"
+msgstr "Dateisystem"
+
+msgid "Device capacity"
+msgstr "Gerätekapazität"
+
+msgid "Capacity"
+msgstr "Kapazität"
+
+msgid "Used"
+msgstr "Belegt"
+
+msgid "Encryption"
+msgstr "Verschlüsselung"
+
+msgid "Physical offset (pages)"
+msgstr "Physischer Versatz (Seiten)"
+
+msgid "Resume role"
+msgstr "Wiederaufnahme"
+
+msgid "No confirmed selection"
+msgstr "Keine bestätigte Auswahl"
+
+msgid "Current priority"
+msgstr "Aktuelle Priorität"
+
+msgid "Configuration"
+msgstr "Konfiguration"
+
+msgid "Dynamic zram, manager unknown"
+msgstr "Dynamisches zram, Verwaltung unbekannt"
+
+msgid "No startup entry detected"
+msgstr "Kein Starteintrag erkannt"
+
+msgid "zram works as swap while powered on. It cannot store a hibernation image."
+msgstr "zram dient im Betrieb als Auslagerungsspeicher. Es kann kein Abbild für den Ruhezustand speichern."
+
+msgid "A RAM disk loses its contents when the computer restarts."
+msgstr "Eine RAM-Disk verliert ihren Inhalt beim Neustart des Rechners."
+
+msgid "Use a persistent encrypted mapping for hibernation."
+msgstr "Verwenden Sie für den Ruhezustand eine dauerhafte verschlüsselte Zuordnung."
+
+msgid "Plaintext swap can expose memory contents. Check encryption before hibernating."
+msgstr "Unverschlüsselter Auslagerungsspeicher kann Speicherinhalte offenlegen. Prüfen Sie vor dem Ruhezustand die Verschlüsselung."
+
+msgid "Some backing devices may be unencrypted. Check them before hibernating."
+msgstr "Einige der zugrunde liegenden Geräte sind möglicherweise unverschlüsselt. Prüfen Sie diese vor dem Ruhezustand."
+
+msgid "No block devices detected"
+msgstr "Keine Blockgeräte erkannt"
+
+msgid "Format"
+msgstr "Format"
+
+msgid "Backed by"
+msgstr "Zugrunde liegende Geräte"
+
+msgid "Unlock"
+msgstr "Entsperrung"
+
+msgid "No open mapping detected"
+msgstr "Keine offene Zuordnung erkannt"
+
+msgid "Mounts"
+msgstr "Einhängepunkte"
+
+msgid "None reported"
+msgstr "Keine gemeldet"
+
+msgid "No TPM detected"
+msgstr "Kein TPM erkannt"
+
+msgid "TPM major version"
+msgstr "TPM-Hauptversion"
+
+msgid "Access"
+msgstr "Zugriff"
+
+msgid "Device presence alone cannot prove boot integrity or readiness for enrollment."
+msgstr "Das Vorhandensein eines Geräts allein belegt weder die Integrität des Startvorgangs noch die Bereitschaft zur Einrichtung."
+
+msgid "Permission denied"
+msgstr "Zugriff verweigert"
+
+msgid "Unavailable"
+msgstr "Nicht verfügbar"
+
+msgid "Cannot read this source"
+msgstr "Quelle kann nicht gelesen werden"
+
+msgid "Read failed"
+msgstr "Lesen fehlgeschlagen"
+
+msgid "Cannot start %1. Check that it is installed."
+msgstr "%1 kann nicht gestartet werden. Prüfen Sie die Installation."
+
+msgid "%1 timed out."
+msgstr "Zeitüberschreitung bei %1."
+
+msgid "%1 failed. Check access and tool support."
+msgstr "%1 ist fehlgeschlagen. Prüfen Sie die Zugriffsrechte und die Unterstützung durch das Programm."
+
+msgid "Permission denied for %1"
+msgstr "Zugriff auf %1 verweigert"
+
+msgid "%1 is masked. Check startup settings."
+msgstr "%1 ist maskiert. Prüfen Sie die Startkonfiguration."
+
+msgid "TPM information is unavailable in sysfs."
+msgstr "In sysfs sind keine TPM-Informationen verfügbar."
+
+msgid "Device permissions allow access"
+msgstr "Geräteberechtigungen erlauben den Zugriff"
+
+msgid "Cannot contact systemd-logind"
+msgstr "Keine Verbindung zu systemd-logind"
+
+msgid "Unsupported filesystem"
+msgstr "Nicht unterstütztes Dateisystem"
+
+msgid "Cannot identify the backing filesystem"
+msgstr "Das zugrunde liegende Dateisystem kann nicht ermittelt werden"
+
+msgid "Cannot verify the swap device on a multi-device Btrfs filesystem."
+msgstr "Bei einem Btrfs-Dateisystem mit mehreren Geräten lässt sich das Auslagerungsgerät nicht eindeutig bestimmen."
+
+msgid "Not a regular file"
+msgstr "Keine reguläre Datei"
+
+msgid "Cannot verify the first extent"
+msgstr "Der erste Dateibereich kann nicht geprüft werden"
+
+msgid "Refresh"
+msgstr "Aktualisieren"
+
+msgid "Reading system information"
+msgstr "Systeminformationen werden gelesen"
+
+msgid "Cannot identify %1. Check the device identifier and block device information."
+msgstr "%1 kann nicht zugeordnet werden. Prüfen Sie die Gerätekennung und die Angaben zum Blockgerät."
+
+msgid "Hibernation requires authorization."
+msgstr "Der Ruhezustand erfordert eine Berechtigung."
+
+msgid "logind does not offer hibernation. Check sleep policy, permissions and kernel support."
+msgstr "logind bietet keinen Ruhezustand an. Prüfen Sie die Energiesparrichtlinien, Berechtigungen und Kernel-Unterstützung."

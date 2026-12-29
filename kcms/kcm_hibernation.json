@@ -1,0 +1,13 @@
+{
+    "KPlugin": {
+        "Name": "Hibernation",
+        "Icon": "system-suspend-hibernate",
+        "Description": "Check resume storage and hibernation settings",
+        "Name[de]": "Ruhezustand",
+        "Description[de]": "Speicher und Einstellungen für den Ruhezustand prüfen"
+    },
+    "X-KDE-Keywords": "resume,resume_offset,swap,hibernate,sleep,suspend,power",
+    "X-KDE-System-Settings-Parent-Category": "system-administration",
+    "X-KDE-Weight": 66,
+    "X-KDE-Keywords[de]": "resume,resume_offset,swap,hibernate,sleep,suspend,power,Tiefschlaf,Aufwachen,Energieverwaltung"
+}

@@ -1,0 +1,27 @@
+#pragma once
+
+#include "probe.h"
+#include <QFutureWatcher>
+#include <QMap>
+#include <QVariant>
+
+using Pages = QMap<QString, QVariantList>;
+
+class Inventory : public QObject
+{
+    Q_OBJECT
+
+public:
+    static Inventory &instance(const Probe *source = nullptr);
+    void refresh();
+    bool busy() const { return pending.isRunning(); }
+    Pages pages;
+
+Q_SIGNALS:
+    void changed();
+
+private:
+    explicit Inventory(const Probe &probe);
+    const Probe &probe;
+    QFutureWatcher<Pages> pending;
+};

@@ -1,0 +1,231 @@
+#include "probe.h"
+
+#include <KLocalizedString>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
+#include <QDir>
+#include <QFile>
+#include <QProcess>
+#include <QStorageInfo>
+#include <fcntl.h>
+#include <linux/btrfs.h>
+#include <linux/fiemap.h>
+#include <linux/fs.h>
+#include <sys/ioctl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace {
+QString failure(int code)
+{
+    if (code == EACCES || code == EPERM)
+        return i18n("Permission denied");
+    if (code == ENOENT)
+        return i18n("Unavailable");
+    return i18n("Cannot read this source");
+}
+
+Reading readFile(const QString &path, bool optional = false)
+{
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        int code = errno;
+        if (file.error() == QFileDevice::PermissionsError)
+            return {{}, i18n("Permission denied")};
+        if (optional && code == ENOENT)
+            return {};
+        return {{}, failure(code)};
+    }
+    auto data = file.readAll();
+    if (file.error() != QFile::NoError)
+        return {{}, i18n("Read failed")};
+    if (!data.isValidUtf8()) {
+        // A replacement character can select a different file. Only tables have independent rows.
+        if (path != "/proc/swaps" && path != "/etc/fstab" && path != "/etc/crypttab")
+            return {{}, i18n("Unknown format")};
+        auto lines = data.split('\n');
+        lines.removeIf([](const QByteArray &line) { return !line.isValidUtf8(); });
+        return {QString::fromUtf8(lines.join('\n')), i18n("Skipped entries with invalid UTF-8.")};
+    }
+    // A present but empty kernel command line overrides the fallback. Null means absent.
+    return {data.isEmpty() ? QStringLiteral("") : QString::fromUtf8(data.trimmed()), {}};
+}
+
+Reading run(const QString &program, const QStringList &args)
+{
+    QProcess process;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("LC_ALL", "C");
+    process.setProcessEnvironment(environment);
+    process.start(program, args, QIODevice::ReadOnly);
+    if (!process.waitForStarted())
+        return {{}, i18n("Cannot start %1. Check that it is installed.", program)};
+    if (!process.waitForFinished(5000)) {
+        process.kill();
+        process.waitForFinished();
+        return {{}, i18n("%1 timed out.", program)};
+    }
+    if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
+        const auto reason = process.readAllStandardError();
+        if (reason.contains("Permission denied") || reason.contains("Operation not permitted"))
+            return {{}, i18n("Permission denied for %1", program)};
+        return {{}, i18n("%1 failed. Check access and tool support.", program)};
+    }
+    const auto output = process.readAllStandardOutput();
+    if (!output.isValidUtf8())
+        return {{}, i18n("Unknown format")};
+    return {QString::fromUtf8(output).trimmed(), {}};
+}
+
+void swapUnits(Evidence &e)
+{
+    QSet<QString> persistent, runtime;
+    const QStringList roots{"/etc/systemd/system", "/run/systemd/system", "/run/systemd/generator",
+                            "/usr/local/lib/systemd/system", "/usr/lib/systemd/system"};
+    for (const auto &base : roots) {
+        QDir dir(base);
+        if (!dir.exists())
+            continue;
+        if (!dir.isReadable()) {
+            e.unitErrors << i18n("Permission denied for %1", base);
+            continue;
+        }
+        const bool temporary = base.startsWith("/run/");
+        for (const auto &name : dir.entryList({"*.swap"}, QDir::Files | QDir::System | QDir::CaseSensitive)) {
+            // An override under /run can hide a vendor unit only until restart.
+            if (persistent.contains(name) || (temporary && runtime.contains(name)))
+                continue;
+            (temporary ? runtime : persistent).insert(name);
+            const QString path = dir.filePath(name);
+            if (QFileInfo(path).symLinkTarget() == "/dev/null") {
+                e.unitErrors << i18n("%1 is masked. Check startup settings.", temporary ? path : name);
+                continue;
+            }
+            if (!QFileInfo(path).isFile())
+                continue;
+            auto linked = [&](const QString &dependency) {
+                for (const auto &root : roots) {
+                    // Runtime overrides disappear before the next startup.
+                    if (root.startsWith("/run/"))
+                        continue;
+                    const QFileInfo link(root + dependency + name);
+                    if (link.isSymbolicLink())
+                        return !link.exists() || link.size() > 0;
+                    if (link.exists())
+                        return false;
+                }
+                return false;
+            };
+            const bool wanted = !temporary && (linked("/swap.target.wants/") || linked("/swap.target.requires/"));
+            e.units << Unit{path, readFile(path), wanted};
+        }
+    }
+}
+
+void tpmDevices(Evidence &e)
+{
+    QDir dir("/sys/class/tpm");
+    if (!dir.exists() || !dir.isReadable()) {
+        e.tpmError = dir.exists() ? i18n("Permission denied for %1", dir.path()) : i18n("TPM information is unavailable in sysfs.");
+        return;
+    }
+    for (const auto &name : dir.entryList({"tpm[0-9]*"}, QDir::Dirs)) {
+        QString path = "/dev/" + name;
+        const QString managed = "/dev/tpmrm" + name.mid(3);
+        if (QFile::exists(managed))
+            path = managed;
+        const QString access = ::access(QFile::encodeName(path), R_OK | W_OK) == 0
+            ? i18n("Device permissions allow access") : failure(errno);
+        e.tpms << Tpm{path, readFile(dir.filePath(name + "/tpm_version_major")), access};
+    }
+}
+}
+
+Evidence Probe::collect() const
+{
+    Evidence e;
+    e.memory = readFile("/proc/meminfo");
+    e.swaps = readFile("/proc/swaps");
+    // Override lsblk's implicit exclusion of RAM disks, which can be active swap.
+    e.blocks = run("/usr/bin/lsblk", {"--json", "--paths", "--bytes", "--tree", "--exclude", "0", "--output",
+                                     "NAME,KNAME,TYPE,FSTYPE,UUID,PARTUUID,LABEL,PARTLABEL,MAJ:MIN,MOUNTPOINTS,SIZE"});
+    e.fstab = readFile("/etc/fstab");
+    e.crypttab = readFile("/etc/crypttab", true);
+    e.commandLine = readFile("/proc/cmdline");
+    e.initResume = readFile("/etc/initramfs-tools/conf.d/resume", true);
+    e.grub = readFile("/etc/default/grub", true);
+    e.kernelCmdline = readFile("/etc/kernel/cmdline", true);
+    e.resume = readFile("/sys/power/resume");
+    e.offset = readFile("/sys/power/resume_offset");
+    e.states = readFile("/sys/power/state");
+    swapUnits(e);
+    tpmDevices(e);
+    const auto query = QDBusMessage::createMethodCall("org.freedesktop.login1", "/org/freedesktop/login1",
+                                                      "org.freedesktop.login1.Manager", "CanHibernate");
+    QDBusReply<QString> reply = QDBusConnection::systemBus().call(query, QDBus::Block, 2000);
+    if (reply.isValid())
+        e.logind.text = reply.value();
+    else
+        e.logind.error = reply.error().type() == QDBusError::AccessDenied
+            ? i18n("Permission denied") : i18n("Cannot contact systemd-logind");
+    return e;
+}
+
+Mapping Probe::mapFile(const QString &path) const
+{
+    // A directory we cannot traverse can hide the actual mount from QStorageInfo.
+    const auto name = QFile::encodeName(path);
+    struct stat st {};
+    if (lstat(name, &st) != 0)
+        return {{}, {}, {{}, failure(errno)}};
+    if (!S_ISREG(st.st_mode))
+        return {{}, {}, {{}, i18n("Not a regular file")}};
+    QStorageInfo storage(path);
+    Mapping result{QString::fromLocal8Bit(storage.device()), QString::fromLatin1(storage.fileSystemType()), {}, sysconf(_SC_PAGESIZE)};
+    if (result.filesystem != "ext4" && result.filesystem != "btrfs") {
+        result.position.error = storage.isValid() ? i18n("Unsupported filesystem") : i18n("Cannot identify the backing filesystem");
+        return result;
+    }
+    if (result.filesystem == "btrfs") {
+        // map-swapfile -r gives an offset but does not identify the member holding it.
+        const int root = open(QFile::encodeName(storage.rootPath()), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+        btrfs_ioctl_fs_info_args info{};
+        if (root < 0 || ioctl(root, BTRFS_IOC_FS_INFO, &info) != 0)
+            result.position.error = failure(errno);
+        else if (info.num_devices != 1)
+            result.position.error = i18n("Cannot verify the swap device on a multi-device Btrfs filesystem.");
+        if (root >= 0)
+            close(root);
+        if (!result.position.error.isEmpty()) {
+            result.device.clear();
+            return result;
+        }
+    }
+    if (result.filesystem == "btrfs") {
+        result.position = run("/usr/bin/btrfs", {"inspect-internal", "map-swapfile", "-r", path});
+        return result;
+    }
+    const int fd = open(name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+    if (fd < 0) {
+        result.position.error = failure(errno);
+        return result;
+    }
+    alignas(fiemap) unsigned char buffer[sizeof(fiemap) + sizeof(fiemap_extent)]{};
+    auto *map = reinterpret_cast<fiemap *>(buffer);
+    // FIEMAP can truncate a one-byte request to one filesystem block, smaller than a page.
+    map->fm_length = result.pageSize;
+    map->fm_extent_count = 1;
+    if (ioctl(fd, FS_IOC_FIEMAP, map) != 0) {
+        result.position.error = failure(errno);
+    } else {
+        const auto &extent = map->fm_extents[0];
+        if (!map->fm_mapped_extents || extent.fe_logical != 0 || extent.fe_length < quint64(result.pageSize)
+            || (extent.fe_flags & ~(FIEMAP_EXTENT_LAST | FIEMAP_EXTENT_UNWRITTEN)))
+            result.position.error = i18n("Cannot verify the first extent");
+        else
+            result.position.text = QString::number(extent.fe_physical);
+    }
+    close(fd);
+    return result;
+}

@@ -1,0 +1,7 @@
+foreach(page IN ITEMS virtualmemory hibernation diskencryption tpm)
+    set(plugin kcm_${page})
+    configure_file(module.cpp.in ${plugin}.cpp @ONLY)
+    kcmutils_add_qml_kcm(${plugin} SOURCES ${CMAKE_CURRENT_BINARY_DIR}/${plugin}.cpp)
+    target_include_directories(${plugin} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+    target_link_libraries(${plugin} PRIVATE psecore KF6::KCMUtilsQuick KF6::CoreAddons)
+endforeach()
