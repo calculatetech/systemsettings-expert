@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
 cmake_minimum_required(VERSION 3.22)
 project(plasma-system-extensions VERSION 0.1.0 LANGUAGES CXX)
 

@@ -1,0 +1,6 @@
+version = 1
+
+[[annotations]]
+path = [".gitignore", "README.md", "docs/**", "debian/**", "kcms/*.json", "tests/fixtures/**", "REUSE.toml"]
+SPDX-FileCopyrightText = "2026 Michael Beutler <mikebeutler84@gmail.com>"
+SPDX-License-Identifier = "LGPL-2.1-or-later"

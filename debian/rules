@@ -1,3 +1,6 @@
 #!/usr/bin/make -f
+# SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
 %:
 	dh $@ --buildsystem=cmake+ninja

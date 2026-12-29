@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
 find_package(Qt6 REQUIRED COMPONENTS Test Widgets)
 add_executable(inventory_test inventory_test.cpp)
 target_link_libraries(inventory_test PRIVATE psecore KF6::KCMUtilsQuick Qt6::Quick Qt6::Test Qt6::Widgets)

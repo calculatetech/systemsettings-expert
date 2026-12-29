@@ -1,3 +1,6 @@
+# SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+# SPDX-License-Identifier: LGPL-2.1-or-later
+
 foreach(page IN ITEMS virtualmemory hibernation diskencryption tpm)
     set(plugin kcm_${page})
     configure_file(module.cpp.in ${plugin}.cpp @ONLY)

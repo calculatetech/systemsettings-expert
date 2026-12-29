@@ -1,3 +1,6 @@
+// SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
 import QtQuick
 import QtQuick.Controls as Controls
 import QtQuick.Layouts

@@ -1,8 +1,37 @@
-# Platform checks for 0.1
+# Testing Plasma System Extensions 0.1
+
+## Build and test on Debian 13
+
+Follow the [build and launch instructions](../README.md#try-01-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+
+## Install local packages
+
+Start a fresh shell in the disposable desktop. Build in a writable checkout with a writable parent directory.
+
+```sh
+dpkg-buildpackage -us -uc -b
+```
+
+As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
+
+```sh
+apt-get install ../plasma-system-extensions-common_*.deb ../kcm-virtualmemory_*.deb
+```
+
+For all four pages, install the metapackage and its local dependencies together.
+
+```sh
+apt-get install ../plasma-system-extensions-common_*.deb ../plasma-system-extensions_*.deb \
+  ../kcm-virtualmemory_*.deb ../kcm-hibernation_*.deb ../kcm-disk-encryption_*.deb ../kcm-tpm_*.deb
+```
+
+Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). The packages contain no privileged helper or configuration editor. Removing a page leaves swap, boot settings and credentials intact.
+
+The local packages use a placeholder maintainer. Set a distribution contact before publishing.
 
 ## Debian 13 on amd64
 
-Use [the build instructions](../README.md) or install the dependencies listed in [debian/control](../debian/control). These package queries identify the Qt 6 stack.
+Use the build instructions above or install the dependencies listed in [debian/control](../debian/control). These package queries identify the Qt 6 stack.
 
 ```sh
 apt-cache policy extra-cmake-modules cmake ninja-build qt6-base-dev qt6-declarative-dev \
