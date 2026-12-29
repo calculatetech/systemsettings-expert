@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "snapshot.h"
+#include "sleep.h"
 #include <KPluginMetaData>
 #include <KQuickConfigModule>
 #include <KQuickConfigModuleLoader>
@@ -89,7 +89,7 @@ private Q_SLOTS:
             auto module = result.plugin;
             *pair.second = module;
             QVERIFY(module->mainUi());
-            QCOMPARE(bool(module->buttons()), module == vm);
+            QCOMPARE(bool(module->buttons()), module == vm || module == hib);
             QVERIFY(!module->needsSave());
         }
         QTRY_VERIFY(!Inventory::instance().pages.isEmpty());
@@ -111,6 +111,153 @@ private Q_SLOTS:
         e.states.text = "freeze mem disk";
         e.logind.text = "challenge";
         e.crypttab.text = "safe UUID=luks-id /keys/SENTINEL luks";
+    }
+
+    void sleepSecurity()
+    {
+        auto &e = source.data;
+        e.secureBoot = 1;
+        e.lockdown.text = "[none] integrity confidentiality";
+        e.newPath = "/fixture.swap";
+        e.rootFs = "ext4";
+        e.freeBytes = 20LL << 30;
+        refresh();
+        auto *form = hib->mainUi()->findChild<QObject *>("sleepSettings");
+        QVERIFY(form && form->property("canToggle").toBool());
+        QVERIFY(sleep.contains("Secure Boot") && sleep.contains("Enabled"));
+        auto *power = form->findChild<QQuickItem *>("powerSettings");
+        QVERIFY(power && !power->isVisible());
+        auto *first = form->findChild<QQuickItem *>("suspendFirst");
+        QVERIFY(first && first->isVisible());
+        e.states.text = "disk";
+        refresh();
+        QVERIFY(!first->isVisible());
+        QVERIFY(form->property("canToggle").toBool());
+        e.states.text = "freeze mem";
+        refresh();
+        QVERIFY(!form->property("canToggle").toBool());
+        QVERIFY(!sleep.join('|').contains("Kernel lockdown blocks"));
+        e.lockdown.text = "none [integrity] confidentiality";
+        refresh();
+        QVERIFY(sleep.join('|').contains("Secure Boot is on. Kernel lockdown blocks"));
+        QVERIFY(sleep.join('|').contains("Use Sleep for short breaks"));
+        bool available = false;
+        QVERIFY(QMetaObject::invokeMethod(hib, "powerSettingsAvailable", Q_RETURN_ARG(bool, available)));
+        QCOMPARE(power->isVisible(), available);
+        e.secureBoot = 0;
+        e.lockdown.text = "none integrity [confidentiality]";
+        e.states.text = "freeze";
+        refresh();
+        QVERIFY(sleep.join('|').contains("Kernel lockdown blocks"));
+        QVERIFY(!sleep.join('|').contains("Secure Boot is on."));
+        QVERIFY(!power->isVisible());
+        e.sleepGrub = Sleep::bootConfig("/pse.swap", "root-id", 32);
+        e.sleepInit = Sleep::initConfig("root-id");
+        e.sleepPolicy = Sleep::sleepConfig(true, 0, {});
+        refresh();
+        QVERIFY(form->property("canToggle").toBool());
+        QVERIFY(!form->property("canTest").toBool());
+        form->setProperty("enabledNow", false);
+        QVERIFY(form->property("changed").toBool());
+        e.secureBoot = -1;
+        e.lockdown = {{}, "Permission denied"};
+        e.states = {{}, "Unavailable"};
+        refresh();
+        QVERIFY(sleep.join('|').contains("Could not check whether"));
+        QVERIFY(!sleep.join('|').contains("Kernel lockdown blocks"));
+    }
+
+    void sleepSettings()
+    {
+        auto &e = source.data;
+        e.fstabBytes = "/dev/vda2 none swap defaults 0 0\n";
+        e.fstab.text = e.fstabBytes;
+        e.sleepModes = {"shutdown", "platform"};
+        e.swaps.text += "/dev/vda2 partition 4096 0 -2\n/dev/zram0 partition 8192 0 5\n";
+        refresh();
+        auto *form = hib->mainUi()->findChild<QObject *>("sleepSettings");
+        QVERIFY(form);
+        QVERIFY(!form->property("canToggle").toBool());
+        e.swaps.text.replace("partition 4096", "partition 8192");
+        refresh();
+        auto *selector = form->findChild<QQuickItem *>("resumeArea");
+        QVERIFY(selector);
+        QVERIFY(form->property("canToggle").toBool());
+        QVERIFY(!selector->isEnabled());
+        form->setProperty("enabledNow", true);
+        QVERIFY(selector->isEnabled());
+        QCOMPARE(selector->property("count").toInt(), 1);
+        QVERIFY(form->property("changed").toBool());
+        hib->load();
+        QVERIFY(!selector->isEnabled());
+        e.sleepGrub = Sleep::bootConfig("/dev/vda2", "swap-id", 0);
+        e.sleepInit = Sleep::initConfig("swap-id");
+        e.sleepPolicy = Sleep::sleepConfig(true, 90, "shutdown");
+        refresh();
+        QVERIFY(selector->isEnabled());
+        QCOMPARE(form->property("mode").toString(), "shutdown");
+        QCOMPARE(form->property("minutes").toInt(), 90);
+        QVERIFY(!form->property("changed").toBool());
+        QVERIFY(Sleep::settings(e)["pending"].toBool());
+        e.commandLine.text += " resume=UUID=swap-id";
+        QVERIFY(!Sleep::settings(e)["pending"].toBool());
+        refresh();
+        QVERIFY(!form->property("canTest").toBool());
+        e.resume.text = "8:2";
+        e.offset.text = "1";
+        refresh();
+        QVERIFY(!form->property("canTest").toBool());
+        e.offset.text = "0";
+        refresh();
+        QVERIFY(form->property("canTest").toBool());
+        e.grub.text = "GRUB_CMDLINE_LINUX=quiet\n" + e.sleepGrub;
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        e.grub.text.replace("quiet", "$unknown");
+        refresh();
+        QVERIFY(sleep.contains("Unverified"));
+        e.grub.text.clear();
+        e.blocks.text.replace("8:2", "1:2");
+        refresh();
+        QCOMPARE(selector->property("count").toInt(), 0);
+        e.blocks.text.replace("1:2", "8:2");
+        e.sleepGrub = Sleep::bootConfig("/dev/vda2", "wrong", 0);
+        e.sleepInit = Sleep::initConfig("wrong");
+        e.commandLine.text = "resume=UUID=wrong";
+        refresh();
+        QVERIFY(!form->property("canTest").toBool());
+        e.sleepModes.removeAll("shutdown");
+        refresh();
+        QVERIFY(!Sleep::settings(e)["modeAvailable"].toBool());
+        QVERIFY(!form->property("changed").toBool());
+        QVERIFY(form->property("issue").toString().contains("unavailable"));
+        hib->defaults();
+        QVERIFY(form->property("mode").toString().isEmpty());
+        QVERIFY(form->property("issue").toString().isEmpty());
+        hib->load();
+        QVERIFY(!form->property("changed").toBool());
+        e.sleepPolicy += "\nAllowHibernation=no";
+        refresh();
+        QVERIFY(!form->property("issue").toString().isEmpty());
+        QVERIFY(!selector->isEnabled());
+        e.sleepPolicy = Sleep::sleepConfig(false, 0, {});
+        e.sleepInit = Sleep::initConfig({});
+        e.sleepGrub = Sleep::bootConfig({}, {}, 0);
+        QVERIFY(Sleep::settings(e)["error"].toString().isEmpty());
+        QVERIFY(!Sleep::settings(e)["enabled"].toBool());
+        e.sleepGrub = Sleep::bootConfig("/pse.swap", "root-id", 100);
+        e.sleepInit = Sleep::initConfig("root-id");
+        e.sleepPolicy = Sleep::sleepConfig(true, 0, {});
+        e.commandLine.text = "resume=UUID=root-id resume_offset=99";
+        QVERIFY(Sleep::settings(e)["pending"].toBool());
+        for (const auto &conflict : {" noresume", " resume_offset=120", " resume=UUID=other", " hibernate=noresume"}) {
+            e.commandLine.text = QString("resume=UUID=root-id resume_offset=100") + conflict;
+            QVERIFY(Sleep::settings(e)["pending"].toBool());
+        }
+        e.commandLine.text = "quiet -- resume=UUID=root-id resume_offset=100";
+        QVERIFY(Sleep::settings(e)["pending"].toBool());
+        e.commandLine.text = "resume=UUID=root-id resume_offset=100";
+        QVERIFY(!Sleep::settings(e)["pending"].toBool());
     }
 
     void swapStopSafety()
@@ -149,7 +296,12 @@ private Q_SLOTS:
         QVERIFY(form);
         auto *tabs = form->findChild<QObject *>("swapTabs");
         QVERIFY(tabs);
+        auto *size = form->findChild<QQuickItem *>("swapSize");
+        QVERIFY(size && !size->isEnabled());
+        auto *sleepForm = hib->mainUi()->findChild<QObject *>("sleepSettings");
+        QVERIFY(sleepForm && sleepForm->property("canToggle").toBool());
         vm->defaults();
+        QVERIFY(size->isEnabled());
         QVERIFY(form->property("enabledNow").toBool());
         QVERIFY(form->property("cache").toBool());
         QVERIFY(form->property("atBoot").toBool());
@@ -203,6 +355,15 @@ private Q_SLOTS:
         QVERIFY(view["choices"].toList().isEmpty());
         e.blocks.text.replace("\"second\",\"label\":\"same\"", "\"second\",\"label\":\"other\"");
         refresh();
+        e.sleepError = "Unavailable";
+        refresh();
+        const auto stamp = view["choices"].toList().first().toMap()["stamp"];
+        e.sleepError = "Nicht verfügbar";
+        refresh();
+        QCOMPARE(view["choices"].toList().first().toMap()["stamp"], stamp);
+        e.sleepError.clear();
+        refresh();
+        QCOMPARE(view["choices"].toList().first().toMap()["stamp"], stamp);
         const auto original = view["choices"].toList().first().toMap();
         QVERIFY(original["boot"].toBool());
         e.blocks.text.replace("\"first\",\"label\":\"same\"", "\"first\",\"label\":\"away\"");

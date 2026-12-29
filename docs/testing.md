@@ -1,8 +1,8 @@
-# Testing Plasma System Extensions 0.2
+# Testing Plasma System Extensions 0.3
 
 ## Build and test on Debian 13
 
-Follow the [build and launch instructions](../README.md#try-02-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+Follow the [build and launch instructions](../README.md#try-03-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
 
 ## Install local packages
 
@@ -15,27 +15,27 @@ dpkg-buildpackage -us -uc -b
 As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
 
 ```sh
-apt-get install --no-install-recommends ../plasma-system-extensions-common_0.2.0_*.deb ../kcm-virtualmemory_0.2.0_*.deb
+apt-get install --no-install-recommends ../plasma-system-extensions-common_0.3.0_*.deb ../kcm-virtualmemory_0.3.0_*.deb
 ```
 
 For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
 
 ```sh
-apt-get install ../plasma-system-extensions-service_0.2.0_*.deb
+apt-get install ../plasma-system-extensions-service_0.3.0_*.deb
 ```
 
-For all four pages with write support, install the metapackage and its local dependencies together.
+For all four pages and the service, install the metapackage and its local dependencies together.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_0.2.0_*.deb ../plasma-system-extensions_0.2.0_*.deb ../plasma-system-extensions-service_0.2.0_*.deb \
-  ../kcm-virtualmemory_0.2.0_*.deb ../kcm-hibernation_0.2.0_*.deb ../kcm-disk-encryption_0.2.0_*.deb ../kcm-tpm_0.2.0_*.deb
+apt-get install ../plasma-system-extensions-common_0.3.0_*.deb ../plasma-system-extensions_0.3.0_*.deb ../plasma-system-extensions-service_0.3.0_*.deb \
+  ../kcm-virtualmemory_0.3.0_*.deb ../kcm-hibernation_0.3.0_*.deb ../kcm-disk-encryption_0.3.0_*.deb ../kcm-tpm_0.3.0_*.deb
 ```
 
 Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.
 
 The local packages use a placeholder maintainer. Set a distribution contact before publishing.
 
-## Test the 0.2 controls
+## Test the swap controls
 
 1. In a disposable guest, record `swapon --show --bytes`, `cat /sys/module/zswap/parameters/enabled` if present, and the swap lines in `/etc/fstab`. Keep any backup of that file private.
 2. Open Virtual Memory. Compare the Overview with Swap Methods. New partition detection estimates gaps of 1 GiB or more on GPT disks. A partition editor must confirm the layout. This module never creates partition boundaries or formats existing partitions.
@@ -45,9 +45,29 @@ The local packages use a placeholder maintainer. Set a distribution contact befo
 
 A failed save displays a warning before the shell can close. If you used **Apply** and declined authorization, your edits remain available. If you used **OK**, the standalone shell can close after you acknowledge the warning. When the outcome is uncertain, check the refreshed state before trying again.
 
+### Test resizing and hibernation
+
+Use a disposable Debian 13 guest with GRUB, initramfs-tools and systemd. Keep a bootable snapshot. Install both pages or try Hibernation alone. In each page, the switch at the top right unlocks the controls. You can still inspect storage when it is off. Virtual Memory also lets you select another area. Enable Hibernation to choose its resume target.
+
+1. With no swap, open Hibernation and enable it. Look for the proposed file and size. With existing swap, choose a single active startup area at least as large as physical RAM. Use **Review repair** to check its UUID and page offset. A new file gets its position during Apply.
+2. Choose a supported mode. To use suspend-then-hibernate, enable it and set a delay of 1–1440 minutes. Select that action separately in Plasma. PowerDevil still handles lid and power events. Debian 13 systemd manages low-battery wakeups automatically.
+3. Apply and check the generated Linux entries in `/boot/grub/grub.cfg`. Compare them to `/etc/default/grub.d/99-plasma-resume.cfg`, `/etc/initramfs-tools/conf.d/zz-plasma-resume` and `systemd-analyze cat-config systemd/sleep.conf`. The service owns `/etc/systemd/sleep.conf.d/90-plasma.conf`. Keep administrator overrides intact. If this page reports a conflict, inspect those settings separately.
+4. In Virtual Memory select just a size change. Leave enough space for both files during replacement. Confirm only if you intend to replace that specific file. Files from 0.2 carry no ownership marker. Check the reserved path yourself before confirming. Verify the new size with `stat` and the priority with `swapon --show`. For Btrfs compare `btrfs inspect-internal map-swapfile -r /pse-swap/swapfile` with the new page offset. A dedicated subvolume keeps the file out of root snapshots. Active swap can restrict snapshots and relocation.
+5. Restart. Compare `/proc/cmdline` with the selected settings. Save your work. Record `cat /proc/sys/kernel/random/boot_id` and keep a terminal open with a random value stored only in a shell variable. **Test hibernation** asks before calling logind. After waking, verify both the boot ID and the value. A new boot ID means a cold boot. Disabling managed hibernation keeps swap.
+
+If a rebuild fails, check that the original file and settings are back. If recovery is incomplete, do not restart. Have an administrator inspect `pending` in the recovery directory below. It lists boot configuration paths and their backup copies. A dash records a previously absent file. The sibling file ending in `.replacement` can hold the original swap. Check both files against active swap and the configured offset before recovery.
+
+### Secure Boot and kernel lockdown
+
+Compare the page with `mokutil --sb-state` if available, `cat /sys/kernel/security/lockdown` and `cat /sys/power/state`. Brackets identify the active lockdown mode. Firmware status can be unknown when the machine did not boot with UEFI or the variables are inaccessible. The page uses the kernel’s actual `disk` capability to decide whether to offer hibernation.
+
+On Debian 13 [kernel lockdown](https://manpages.debian.org/trixie/manpages/kernel_lockdown.7.en.html) can prevent the kernel from trusting a restored memory image. Disk encryption alone cannot turn this capability on. Keep Secure Boot enabled. Check with your distribution for a supported way to protect and verify hibernation images. For a short break, use **Open Power Management** when Sleep is available. Sleep needs power.
+
+A Debian guest booted with `lockdown=integrity` retained `mem` and lost `disk`. The service refused enablement and coordinated resize. Disabling managed hibernation preserved active swap. Fixtures independently varied firmware and lockdown status. The guest test did not change firmware keys.
+
 ### Supported changes and recovery
 
-The [service](../helper/main.cpp) uses a fixed new path of `/pse.swap` on ext4 or `/pse-swap/swapfile` in a separate subvolume on single-device Btrfs. It never resizes an existing file. An inactive file without a startup entry has no verified swap identity. After disabling a temporary file, an administrator must verify it before reuse. It accepts private root-owned files directly under the root directory and the managed Btrfs file, plus existing swap partitions and LVM volumes with unique UUIDs. It checks the swap signature again before use. When adding an inactive file to startup, activate it now as well so Linux can check its allocation. Unsupported startup options, ambiguous labels, duplicate entries and external swap units can prevent changes. If a systemd swap drop-in is present, the service blocks edits because the effective settings may differ from fstab.
+The [service](../helper/main.cpp) uses a fixed new path of `/pse.swap` on ext4 or `/pse-swap/swapfile` in a separate subvolume on single-device Btrfs. Only an active private file in one of those locations can be replaced. The service checks the signature, owner, size, startup settings and available space. An inactive file without a startup entry has no verified swap identity. After disabling a temporary file, an administrator must verify it before reuse. It accepts private root-owned files directly under the root directory and the managed Btrfs file, plus existing swap partitions and LVM volumes with unique UUIDs. It checks the swap signature again before use. When adding an inactive file to startup, activate it now as well so Linux can check its allocation. Unsupported startup options, ambiguous labels, duplicate entries and external swap units can prevent changes. If a systemd swap drop-in is present, the service blocks edits because the effective settings may differ from fstab.
 
 The [zswap cache](https://docs.kernel.org/admin-guide/mm/zswap.html) affects the whole system until reboot. The default follows [Chris Down’s guidance](https://chrisdown.name/2026/03/24/zswap-vs-zram-when-to-use-what.html) for disk swap. It leaves active and configured zram alone. Even with no active zram, an enabled zramswap or zram-config service or a device section in systemd-zram-generator configuration moves disk setup to Advanced. This conservative check can also flag a generator section that is disabled by a size expression. If you explicitly add disk swap alongside zram, check for memory pressure. Immediately before stopping swap, including during rollback, the service reads the current target usage and available RAM again. It requires enough available RAM for the used swap plus 512 MiB, without counting other swap as free RAM. Possible resume settings conservatively block swapoff or disabling startup, even when the exact target cannot be identified.
 
@@ -104,6 +124,8 @@ Plasma 6.3 uses `system-administration` for System and `security-privacy` for Se
 
 ## What the checks showed
 
+In 0.3 the Debian 13 KVM guest loaded Hibernation as a normal user without Virtual Memory installed. A guest-only Polkit rule authorized a new file, a stale offset repair and a resize from 2 to 3 GiB on ext4 and Btrfs. Repeating the plan left both generated boot files unchanged. On ext4 a forced GRUB failure restored the previous active inode, fstab, GRUB configuration and initial RAM disk. Both guests powered off and resumed with the same boot ID and a surviving process holding an in-memory random value. QEMU used the generated resume arguments and rebuilt initial RAM disk directly. This tests the kernel path separately from firmware boot and the desktop logind prompt.
+
 For 0.2, the swapStopSafety, swapSetupControls, swapOwnership and swapStartup fixtures cover recommendations, navigation, reset, capacity limits, unallocated space, startup edits and stale state. The other eight cases below continue to exercise the read-only inventory.
 
 In a networkless Debian 13 QEMU guest, the service created 1 GiB files on ext4 and Btrfs, changed priority and startup behavior, deactivated and reactivated swap, and enabled zswap. A preformatted GPT swap partition worked with udev running. A test-only Polkit rule allowed the offscreen KCM to apply settings as a desktop user. Separate checks covered denied authorization, an occupied path, changed fstab, a failed allocation or activation, a possible resume target and a 448 MiB guest with insufficient headroom. A guest test changed the reported RAM after initial validation and confirmed both stop paths kept swap active. Other tests checked that an enabled but stopped manager invalidated an older proposal, that changing startup priority left the running priority alone, and that denial kept the warning visible until acknowledgment. This did not test an interactive password prompt, LVM changes, a full reboot or real hibernation.
@@ -152,4 +174,4 @@ An unmatched apostrophe can make a resume argument look like part of a credentia
 
 The [kernel describes resume offsets in pages](https://docs.kernel.org/power/swsusp-and-swap-files.html). The backend checks the first [FIEMAP extent](https://docs.kernel.org/filesystems/fiemap.html) on ext4 and uses [Btrfs-specific mapping](https://btrfs.readthedocs.io/en/latest/Swapfile.html) on Btrfs. Never infer an offset from a reused path.
 
-Disk Encryption reports visible metadata and mapping relationships. TPM access reflects device permissions only. No test verified credentials, early unlock, TPM commands, measured boot, real sleep or successful resume. Full Kubuntu installation, bootloader variants and physical hardware remain untested.
+Disk Encryption reports visible metadata and mapping relationships. TPM access reflects device permissions only. No test verified credentials, early unlock, TPM commands, measured boot or sleep on physical hardware. Full Kubuntu installation, bootloader variants and physical hardware remain untested.

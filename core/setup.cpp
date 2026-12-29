@@ -3,6 +3,7 @@
 
 #include "setup.h"
 #include "snapshot.h"
+#include "sleep.h"
 
 #include <KLocalizedString>
 #include <QCryptographicHash>
@@ -175,7 +176,7 @@ Setup swapSetup(const Snapshot &s)
     const auto live = bootLines.takeFirst();
     bootLines.removeIf([](const QString &line) { return line.trimmed().startsWith('#'); });
     bootLines.prepend(live);
-    const bool resume = e.resume.text != "0:0" || !e.commandLine.error.isEmpty() || !e.grub.error.isEmpty()
+    const bool resume = e.sleepGrub.contains("resume=UUID=") || e.resume.text != "0:0" || !e.commandLine.error.isEmpty() || !e.grub.error.isEmpty()
         || !e.initResume.error.isEmpty() || !e.kernelCmdline.error.isEmpty()
         || bootLines.join('\n').contains(QRegularExpression(R"(\b(?:resume|RESUME)\s*=\s*(?!none\b))"));
     QByteArray context = result.fstab + '\0' + e.rootIdentity.toUtf8() + '\0' + bootText.toUtf8()
@@ -193,13 +194,23 @@ Setup swapSetup(const Snapshot &s)
         }
     }
     QVariantList choices, methods;
+    auto sleep = Sleep::settings(e);
+    if (sleep["enabled"].toBool()) {
+        const auto *device = s.resolve("UUID=" + sleep["uuid"].toString());
+        if (!device || device->number != e.resume.text || sleep["offset"].toString() != e.offset.text
+            || !e.resume.error.isEmpty() || !e.offset.error.isEmpty())
+            sleep["pending"] = true;
+    }
+    context += '\0' + e.sleepPolicy.toUtf8() + '\0' + e.sleepInit.toUtf8() + '\0' + QByteArray::number(gib);
+    sleep["stamp"] = QString::fromLatin1(QCryptographicHash::hash(context, QCryptographicHash::Sha256).toHex());
     auto add = [&](Target t, const QString &id, const QString &label) {
         const auto binding = QByteArray::number(t.line) + ':' + QByteArray::number(t.boot) + ':'
             + QByteArray::number(t.bootPriority) + ':' + QByteArray::number(configuredZram);
-        const auto material = context + '\0' + t.path.toUtf8() + '\0' + id.toUtf8() + '\0' + binding;
+        const auto material = context + '\0' + t.path.toUtf8() + '\0' + id.toUtf8() + '\0' + binding + '\0' + t.uuid.toUtf8();
         t.stamp = QString::fromLatin1(QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex());
         t.protectedResume = resume && !t.create;
         const QVariantMap choice{{"label", label}, {"path", t.path}, {"stamp", t.stamp}, {"create", t.create}, {"file", t.number.isEmpty()},
+                                 {"size", t.size}, {"repairable", t.repairable}, {"eligible", t.eligible}, {"uuid", t.uuid},
                                  {"active", t.active}, {"boot", t.boot}, {"configured", t.line >= 0}, {"priority", t.priority},
                                  {"bootPriority", t.bootPriority}, {"guarded", t.protectedResume}, {"headroom", canStopSwap(result.available, t.used)}};
         result.targets << t;
@@ -249,6 +260,20 @@ Setup swapSetup(const Snapshot &s)
             excluded << a.path;
             continue;
         }
+        const bool disk = a.device && !a.device->uuid.isEmpty() && s.resolve("UUID=" + a.device->uuid) == a.device
+            && QRegularExpression("^[a-zA-Z0-9-]+$").match(a.device->uuid).hasMatch()
+            && !s.volatileSwap(a) && (!a.device->encrypted || (a.device->allKeysPersistent && a.device->mounts.contains("/")));
+        if (disk)
+            t.uuid = a.device->uuid;
+        const bool supportedFile = a.filesystem == "ext4" || a.filesystem == "btrfs";
+        t.eligible = disk && a.active && t.boot && a.size >= ram && (!a.file || supportedFile);
+        if (a.file && supportedFile && a.active && a.path == e.newPath && a.filesystem == e.rootFs && disk
+            && a.size > 0 && a.size < (65536LL << 30) && QFileInfo(a.path).size() == ((a.size / GiB + 1) * GiB)) {
+            t.size = int(a.size / GiB + 1);
+            t.repairable = t.boot && sleep["enabled"].toBool() && sleep["path"] == t.path && sleep["uuid"] == t.uuid
+                && (!sleep["minutes"].toInt() || sleep["suspend"].toBool())
+                && sleep["supported"].toBool() && sleep["modeAvailable"].toBool() && sleep["error"].toString().isEmpty();
+        }
         t.priority = a.active ? qMax(-1, a.priority.toInt()) : t.bootPriority;
         add(t, id, a.path + (t.active ? i18n(" (active)") : i18n(" (inactive)")));
     }
@@ -286,7 +311,7 @@ Setup swapSetup(const Snapshot &s)
             break;
         }
     }
-    result.view = {{"choices", choices}, {"methods", methods}, {"selected", selected}, {"active", active},
+    result.view = {{"hibernation", sleep}, {"choices", choices}, {"methods", methods}, {"selected", selected}, {"active", active},
                    {"zram", zram || configuredZram}, {"compression", e.compression}, {"block", block}, {"limit", result.limit},
                    {"ram", gib}, {"normal", qBound(2LL, (gib + 3) / 4, 8LL)}, {"sleep", gib + 1}};
     return result;

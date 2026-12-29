@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(plasma-system-extensions VERSION 0.2.0 LANGUAGES CXX)
+project(plasma-system-extensions VERSION 0.3.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,7 +15,7 @@ include(CTest)
 find_package(Qt6 6.6 REQUIRED COMPONENTS Concurrent DBus Quick Widgets)
 find_package(KF6 REQUIRED COMPONENTS CoreAddons I18n KCMUtils Kirigami)
 
-add_library(psecore SHARED core/probe.cpp core/inventory.cpp core/pages.cpp core/setup.cpp)
+add_library(psecore SHARED core/probe.cpp core/inventory.cpp core/pages.cpp core/setup.cpp core/sleep.cpp)
 target_include_directories(psecore PUBLIC core)
 target_compile_definitions(psecore PRIVATE TRANSLATION_DOMAIN="plasma-system-extensions")
 target_link_libraries(psecore PUBLIC Qt6::Core PRIVATE Qt6::Concurrent Qt6::DBus KF6::I18n)

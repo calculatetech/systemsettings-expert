@@ -39,8 +39,9 @@ Package: kcm-hibernation
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  systemsettings | libkf6kcmutils-bin
-Description: compare resume settings with active swap in Plasma
- Compare resume settings with active swap from a read-only System Settings page.
+Recommends: plasma-system-extensions-service (= ${binary:Version})
+Description: configure hibernation in Plasma
+ Review resume settings, choose storage and adjust sleep policy.
 
 Package: kcm-disk-encryption
 Architecture: any

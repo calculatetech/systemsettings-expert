@@ -1,9 +1,10 @@
 # SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
 # SPDX-License-Identifier: LGPL-2.1-or-later
-
 msgid ""
 msgstr ""
-"Project-Id-Version: plasma-system-extensions 0.2.0\n"
+"Project-Id-Version: plasma-system-extensions 0.3.0\n"
+"Report-Msgid-Bugs-To: \n"
+"POT-Creation-Date: 2026-12-29 03:23-0500\n"
 "PO-Revision-Date: 2026-12-28 18:00+0000\n"
 "Last-Translator: Plasma System Extensions contributors\n"
 "Language-Team: German\n"
@@ -17,6 +18,12 @@ msgstr "Unvollständige Geräteinformationen von lsblk."
 
 msgid "Multiple devices match the crypttab source for %1."
 msgstr "Die in crypttab angegebene Quelle für %1 passt zu mehreren Geräten."
+
+msgid "Encrypted with a new random key at each boot"
+msgstr "Bei jedem Start mit einem neuen Zufallsschlüssel verschlüsselt"
+
+msgid "The %1 option in crypttab can reformat this encrypted device at startup."
+msgstr "Die Option %1 in crypttab kann dieses verschlüsselte Gerät beim Start neu formatieren."
 
 msgid "Multiple entries in /etc/crypttab define the same mapping. Check for duplicates."
 msgstr "Mehrere Einträge in /etc/crypttab definieren dieselbe Zuordnung. Prüfen Sie die Datei auf doppelte Einträge."
@@ -36,14 +43,17 @@ msgstr "Unbekanntes Format"
 msgid "Incomplete swap record in /proc/swaps."
 msgstr "Unvollständiger Eintrag in /proc/swaps."
 
-msgid "Skipped entries with invalid UTF-8."
-msgstr "Einträge mit ungültiger UTF-8-Kodierung wurden übersprungen."
+msgid "Invalid"
+msgstr "Ungültig"
 
 msgid "automatic"
 msgstr "automatisch"
 
-msgid "Invalid"
-msgstr "Ungültig"
+msgid "Permission denied"
+msgstr "Zugriff verweigert"
+
+msgid "Cannot read this source"
+msgstr "Quelle kann nicht gelesen werden"
 
 msgid "manual (noauto)"
 msgstr "manuell (noauto)"
@@ -81,23 +91,17 @@ msgstr "Unbekannt"
 msgid "Incomplete information"
 msgstr "Unvollständige Informationen"
 
-msgid "Encrypted with a new random key at each boot"
-msgstr "Bei jedem Start mit einem neuen Zufallsschlüssel verschlüsselt"
+msgid "LUKS container"
+msgstr "LUKS-Container"
 
-msgid "The %1 option in crypttab can reformat this encrypted device at startup."
-msgstr "Die Option %1 in crypttab kann dieses verschlüsselte Gerät beim Start neu formatieren."
+msgid "Encrypted container"
+msgstr "Verschlüsselter Container"
 
 msgid "LUKS mapping, persistent key configured. Early unlock is unverified."
 msgstr "LUKS-Zuordnung mit dauerhaftem Schlüssel. Frühe Entsperrung ungeprüft."
 
 msgid "Encrypted mapping, key lifetime unknown"
 msgstr "Verschlüsselte Zuordnung, Gültigkeitsdauer des Schlüssels unbekannt"
-
-msgid "LUKS container"
-msgstr "LUKS-Container"
-
-msgid "Encrypted container"
-msgstr "Verschlüsselter Container"
 
 msgid "No encryption detected"
 msgstr "Keine Verschlüsselung erkannt"
@@ -123,17 +127,17 @@ msgstr "Quelle für die Wiederaufnahme"
 msgid "Kernel arguments"
 msgstr "Kernel-Parameter"
 
-msgid "Incomplete GRUB command line. Check the generated boot entry."
-msgstr "Die GRUB-Befehlszeile ist unvollständig. Prüfen Sie den erzeugten Starteintrag."
-
-msgid "GRUB refers to another command line. Check the generated boot entry."
-msgstr "GRUB verweist auf eine weitere Befehlszeile. Prüfen Sie den erzeugten Starteintrag."
-
 msgid "No resume arguments"
 msgstr "Keine Parameter zur Wiederaufnahme"
 
+msgid "Hidden"
+msgstr "Ausgeblendet"
+
 msgid "initramfs-tools"
 msgstr "initramfs-tools"
+
+msgid "Unverified"
+msgstr "Ungeprüft"
 
 msgid "No explicit RESUME in conf.d/resume"
 msgstr "Kein expliziter RESUME-Eintrag in conf.d/resume"
@@ -150,6 +154,12 @@ msgstr "Warnung"
 msgid "%1 differs from the current resume settings. Check which boot entry is in use."
 msgstr "%1 weicht von den aktuellen Einstellungen zur Wiederaufnahme ab. Prüfen Sie den verwendeten Starteintrag."
 
+msgid "Incomplete GRUB command line. Check the generated boot entry."
+msgstr "Die GRUB-Befehlszeile ist unvollständig. Prüfen Sie den erzeugten Starteintrag."
+
+msgid "GRUB refers to another command line. Check the generated boot entry."
+msgstr "GRUB verweist auf eine weitere Befehlszeile. Prüfen Sie den erzeugten Starteintrag."
+
 msgid "The kernel arguments and initramfs-tools specify different resume targets."
 msgstr "Die Kernel-Parameter und initramfs-tools geben unterschiedliche Quellen für die Wiederaufnahme an."
 
@@ -165,11 +175,14 @@ msgstr "Prüfen Sie vor dem Ruhezustand die Startparameter und die Einstellungen
 msgid "Resolve conflicting or invalid resume settings before choosing an offset."
 msgstr "Beheben Sie widersprüchliche oder ungültige Einstellungen zur Wiederaufnahme, bevor Sie den Versatz wählen."
 
-msgid "Selection"
-msgstr "Auswahl"
-
 msgid "A resume offset needs a device. Check the boot arguments and initramfs settings."
 msgstr "Ein Abbildversatz benötigt ein Gerät. Prüfen Sie die Startparameter und die initramfs-Einstellungen."
+
+msgid "Check device identity, configuration access and the physical mapping."
+msgstr "Prüfen Sie die Gerätekennung, den Zugriff auf die Konfiguration und die physische Zuordnung."
+
+msgid "Selection"
+msgstr "Auswahl"
 
 msgid "No static target detected. Check automatic resume support in the boot environment."
 msgstr "Keine feste Quelle erkannt. Prüfen Sie, ob die Startumgebung die automatische Wiederaufnahme unterstützt."
@@ -177,14 +190,11 @@ msgstr "Keine feste Quelle erkannt. Prüfen Sie, ob die Startumgebung die automa
 msgid "Configured device"
 msgstr "Konfiguriertes Gerät"
 
-msgid "Unverified"
-msgstr "Ungeprüft"
-
-msgid "Hidden"
-msgstr "Ausgeblendet"
-
 msgid "Cannot compare the target with active swap. Check /proc/swaps."
 msgstr "Kein Vergleich mit aktivem Auslagerungsspeicher möglich. Prüfen Sie /proc/swaps."
+
+msgid "Cannot identify %1. Check the device identifier and block device information."
+msgstr "%1 kann nicht zugeordnet werden. Prüfen Sie die Gerätekennung und die Angaben zum Blockgerät."
 
 msgid "No active swap matches %1. Check the device identifier and activation."
 msgstr "Kein aktiver Auslagerungsbereich entspricht %1. Prüfen Sie die Gerätekennung und die Aktivierung."
@@ -200,9 +210,6 @@ msgstr "Blockiert"
 
 msgid "This swap area cannot reliably retain a readable image across a restart."
 msgstr "Dieser Auslagerungsbereich kann ein Speicherabbild über einen Neustart hinweg nicht zuverlässig lesbar halten."
-
-msgid "Check device identity, configuration access and the physical mapping."
-msgstr "Prüfen Sie die Gerätekennung, den Zugriff auf die Konfiguration und die physische Zuordnung."
 
 msgid "Offset mismatch"
 msgstr "Abweichender Versatz"
@@ -257,6 +264,12 @@ msgstr "Der Kernel führt den Ruhezustand (disk) nicht auf."
 
 msgid "logind CanHibernate"
 msgstr "logind CanHibernate"
+
+msgid "Hibernation requires authorization."
+msgstr "Der Ruhezustand erfordert eine Berechtigung."
+
+msgid "logind does not offer hibernation. Check sleep policy, permissions and kernel support."
+msgstr "logind bietet keinen Ruhezustand an. Prüfen Sie die Energiesparrichtlinien, Berechtigungen und Kernel-Unterstützung."
 
 msgid "No active swap"
 msgstr "Kein aktiver Auslagerungsspeicher"
@@ -333,11 +346,11 @@ msgstr "Eine RAM-Disk verliert ihren Inhalt beim Neustart des Rechners."
 msgid "Use a persistent encrypted mapping for hibernation."
 msgstr "Verwenden Sie für den Ruhezustand eine dauerhafte verschlüsselte Zuordnung."
 
-msgid "Plaintext swap can expose memory contents. Check encryption before hibernating."
-msgstr "Unverschlüsselter Auslagerungsspeicher kann Speicherinhalte offenlegen. Prüfen Sie vor dem Ruhezustand die Verschlüsselung."
-
 msgid "Some backing devices may be unencrypted. Check them before hibernating."
 msgstr "Einige der zugrunde liegenden Geräte sind möglicherweise unverschlüsselt. Prüfen Sie diese vor dem Ruhezustand."
+
+msgid "Plaintext swap can expose memory contents. Check encryption before hibernating."
+msgstr "Unverschlüsselter Auslagerungsspeicher kann Speicherinhalte offenlegen. Prüfen Sie vor dem Ruhezustand die Verschlüsselung."
 
 msgid "No block devices detected"
 msgstr "Keine Blockgeräte erkannt"
@@ -372,17 +385,14 @@ msgstr "Zugriff"
 msgid "Device presence alone cannot prove boot integrity or readiness for enrollment."
 msgstr "Das Vorhandensein eines Geräts allein belegt weder die Integrität des Startvorgangs noch die Bereitschaft zur Einrichtung."
 
-msgid "Permission denied"
-msgstr "Zugriff verweigert"
-
 msgid "Unavailable"
 msgstr "Nicht verfügbar"
 
-msgid "Cannot read this source"
-msgstr "Quelle kann nicht gelesen werden"
-
 msgid "Read failed"
 msgstr "Lesen fehlgeschlagen"
+
+msgid "Skipped entries with invalid UTF-8."
+msgstr "Einträge mit ungültiger UTF-8-Kodierung wurden übersprungen."
 
 msgid "Cannot start %1. Check that it is installed."
 msgstr "%1 kann nicht gestartet werden. Prüfen Sie die Installation."
@@ -390,11 +400,14 @@ msgstr "%1 kann nicht gestartet werden. Prüfen Sie die Installation."
 msgid "%1 timed out."
 msgstr "Zeitüberschreitung bei %1."
 
+msgid "Permission denied for %1"
+msgstr "Zugriff auf %1 verweigert"
+
 msgid "%1 failed. Check access and tool support."
 msgstr "%1 ist fehlgeschlagen. Prüfen Sie die Zugriffsrechte und die Unterstützung durch das Programm."
 
-msgid "Permission denied for %1"
-msgstr "Zugriff auf %1 verweigert"
+msgid "Check swap unit overrides in %1 before changing swap."
+msgstr "Prüfen Sie vor Änderungen die abweichenden Einstellungen für Auslagerungseinheiten in %1."
 
 msgid "%1 is masked. Check startup settings."
 msgstr "%1 ist maskiert. Prüfen Sie die Startkonfiguration."
@@ -405,8 +418,26 @@ msgstr "In sysfs sind keine TPM-Informationen verfügbar."
 msgid "Device permissions allow access"
 msgstr "Geräteberechtigungen erlauben den Zugriff"
 
+msgid "Cannot verify the swap device on a multi-device Btrfs filesystem."
+msgstr "Bei einem Btrfs-Dateisystem mit mehreren Geräten lässt sich das Auslagerungsgerät nicht eindeutig bestimmen."
+
+msgid "Boot repair requires GRUB and initramfs-tools. Other setups are inspection only."
+msgstr "Für die Startreparatur sind GRUB und initramfs-tools erforderlich. Andere Konfigurationen können nur geprüft werden."
+
+msgid "Cannot verify the managed sleep settings."
+msgstr "Die verwalteten Energiespareinstellungen können nicht überprüft werden."
+
+msgid "An administrator sets resume arguments outside this page. Check the boot configuration."
+msgstr "Die Parameter zum Aufwachen werden an anderer Stelle verwaltet. Prüfen Sie die Startkonfiguration."
+
+msgid "Check existing systemd sleep overrides before changing policy."
+msgstr "Prüfen Sie die vorhandenen systemd-Einstellungen zum Energiesparen, bevor Sie die Richtlinie ändern."
+
 msgid "Cannot contact systemd-logind"
 msgstr "Keine Verbindung zu systemd-logind"
+
+msgid "Not a regular file"
+msgstr "Keine reguläre Datei"
 
 msgid "Unsupported filesystem"
 msgstr "Nicht unterstütztes Dateisystem"
@@ -414,29 +445,8 @@ msgstr "Nicht unterstütztes Dateisystem"
 msgid "Cannot identify the backing filesystem"
 msgstr "Das zugrunde liegende Dateisystem kann nicht ermittelt werden"
 
-msgid "Cannot verify the swap device on a multi-device Btrfs filesystem."
-msgstr "Bei einem Btrfs-Dateisystem mit mehreren Geräten lässt sich das Auslagerungsgerät nicht eindeutig bestimmen."
-
-msgid "Not a regular file"
-msgstr "Keine reguläre Datei"
-
 msgid "Cannot verify the first extent"
 msgstr "Der erste Dateibereich kann nicht geprüft werden"
-
-msgid "Refresh"
-msgstr "Aktualisieren"
-
-msgid "Reading system information"
-msgstr "Systeminformationen werden gelesen"
-
-msgid "Cannot identify %1. Check the device identifier and block device information."
-msgstr "%1 kann nicht zugeordnet werden. Prüfen Sie die Gerätekennung und die Angaben zum Blockgerät."
-
-msgid "Hibernation requires authorization."
-msgstr "Der Ruhezustand erfordert eine Berechtigung."
-
-msgid "logind does not offer hibernation. Check sleep policy, permissions and kernel support."
-msgstr "logind bietet keinen Ruhezustand an. Prüfen Sie die Energiesparrichtlinien, Berechtigungen und Kernel-Unterstützung."
 
 msgid "Space detected. Create a partition in a partition editor, then refresh."
 msgstr "Freier Bereich gefunden. Erstellen Sie eine Partition mit einem Partitionseditor und aktualisieren Sie die Ansicht."
@@ -513,6 +523,9 @@ msgstr "Komprimierter Arbeitsspeicher (zram)"
 msgid "Active. Keep the current manager. RAM cannot store a hibernation image."
 msgstr "Aktiv. Behalten Sie die bisherige Verwaltung bei. RAM eignet sich nicht für den Ruhezustand."
 
+msgid "Configured but inactive. Check the zram manager before adding disk swap."
+msgstr "Eingerichtet, aber inaktiv. Prüfen Sie die zram-Verwaltung vor dem Hinzufügen von Auslagerungsspeicher."
+
 msgid "Kernel module loaded. Configure with your distribution’s zram manager."
 msgstr "Kernelmodul geladen. Verwenden Sie die zram-Verwaltung Ihrer Distribution."
 
@@ -534,6 +547,9 @@ msgstr "Verfügbar. Für Auslagerung auf Datenträger empfohlen."
 msgid "Managed elsewhere or unverified"
 msgstr "Anderweitig verwaltet oder ungeprüft"
 
+msgid "The managed boot or sleep files have changed. Check them before applying settings."
+msgstr "Die verwalteten Dateien für Systemstart oder Energiesparen wurden geändert. Prüfen Sie sie vor dem Anwenden."
+
 msgid "Invalid or unavailable swap settings. Refresh and check available space."
 msgstr "Ungültige oder nicht verfügbare Einstellungen. Aktualisieren Sie die Ansicht und prüfen Sie den freien Speicherplatz."
 
@@ -545,6 +561,12 @@ msgstr "Zu wenig freier Arbeitsspeicher. Schließen Sie Anwendungen und aktualis
 
 msgid "Cannot confirm the swap signature, identity or ownership."
 msgstr "Signatur, Identität oder Eigentümer des Auslagerungsspeichers nicht bestätigt."
+
+msgid "Check the swap directory and remove any conflict with the replacement path."
+msgstr "Prüfen Sie das Auslagerungsverzeichnis und beheben Sie Konflikte mit dem Pfad der Ersatzdatei."
+
+msgid "Activate this file now to verify it before changing startup settings."
+msgstr "Aktivieren Sie die Datei jetzt, um sie vor dem Ändern der Starteinstellungen zu prüfen."
 
 msgid "Cannot safely preserve the startup file’s ownership or attributes."
 msgstr "Eigentümer oder Attribute der Startdatei können nicht sicher erhalten werden."
@@ -558,6 +580,9 @@ msgstr "Prüfen Sie das Wiederherstellungsverzeichnis vor einem erneuten Versuch
 msgid "Startup settings changed or the backup failed. Refresh and try again."
 msgstr "Starteinstellungen geändert oder Sicherung fehlgeschlagen. Aktualisieren Sie die Ansicht und versuchen Sie es erneut."
 
+msgid "The new swap is active. Check the retained file and recovery journal."
+msgstr "Die neue Auslagerungsdatei ist aktiv. Prüfen Sie die aufbewahrte Datei und das Wiederherstellungsprotokoll."
+
 msgid "Applied. Check the recovery journal before the next change."
 msgstr "Übernommen. Prüfen Sie vor der nächsten Änderung das Wiederherstellungsprotokoll."
 
@@ -567,26 +592,122 @@ msgstr "Änderung fehlgeschlagen. Die bisherigen Einstellungen bleiben erhalten.
 msgid "Recovery incomplete. Check active swap and /var/lib/plasma-system-extensions/pending with an administrator before restarting."
 msgstr "Wiederherstellung unvollständig. Prüfen Sie vor einem Neustart mit einem Administrator den aktiven Auslagerungsspeicher und /var/lib/plasma-system-extensions/pending."
 
-msgid "Authorization denied. No settings changed."
-msgstr "Berechtigung verweigert. Keine Einstellungen geändert."
-
-msgid "Compression authorization denied. No settings changed."
-msgstr "Berechtigung zur Komprimierung verweigert. Keine Einstellungen geändert."
-
 msgid "The requesting application closed."
 msgstr "Die anfordernde Anwendung wurde geschlossen."
 
 msgid "Swap or startup settings changed. Refresh and review the new settings."
 msgstr "Auslagerungs- oder Starteinstellungen geändert. Aktualisieren Sie die Ansicht und prüfen Sie die neuen Einstellungen."
 
+msgid "Verified %1 · UUID=%2 · Page offset %3"
+msgstr "%1 geprüft · UUID=%2 · Seitenversatz %3"
+
+msgid "Cannot verify the current resume target. Refresh and try again."
+msgstr "Das aktuelle Ziel zum Aufwachen kann nicht geprüft werden. Aktualisieren Sie die Ansicht und versuchen Sie es erneut."
+
+msgid "Cannot safely replace the resume target. Check Hibernation."
+msgstr "Das Ziel zum Aufwachen kann nicht sicher ersetzt werden. Prüfen Sie den Ruhezustand."
+
+msgid "Cannot verify boot or sleep settings. Refresh and review the new settings."
+msgstr "Start- oder Energiespareinstellungen können nicht geprüft werden. Aktualisieren und prüfen Sie die neuen Einstellungen."
+
+msgid "No eligible resume area. Check Virtual Memory."
+msgstr "Kein geeigneter Auslagerungsbereich zum Aufwachen. Prüfen Sie den virtuellen Speicher."
+
+msgid "Authorization denied. No settings changed."
+msgstr "Berechtigung verweigert. Keine Einstellungen geändert."
+
 msgid "Cannot confirm the change. Check the swap service and refresh."
 msgstr "Änderung nicht bestätigt. Prüfen Sie den Auslagerungsdienst und aktualisieren Sie die Ansicht."
+
+msgid "Hibernation"
+msgstr "Ruhezustand"
+
+msgid "Virtual Memory"
+msgstr "Virtueller Speicher"
+
+msgid "Hibernation settings applied."
+msgstr "Die Einstellungen für den Ruhezustand wurden angewendet."
 
 msgid "Swap settings applied."
 msgstr "Einstellungen für Auslagerungsspeicher übernommen."
 
+msgid "Replace swap file"
+msgstr "Auslagerungsdatei ersetzen"
+
+msgid "Replace the selected swap file and briefly stop swap? Save your work first."
+msgstr "Die gewählte Auslagerungsdatei ersetzen und die Auslagerung kurz anhalten? Speichern Sie zuerst Ihre Arbeit."
+
+msgid "Replacement cancelled. No settings changed."
+msgstr "Ersetzen abgebrochen. Es wurden keine Einstellungen geändert."
+
+msgid "Test hibernation"
+msgstr "Ruhezustand testen"
+
+msgid "Save your work. This will hibernate the computer now. A failed resume can lose unsaved data."
+msgstr "Speichern Sie Ihre Arbeit. Der Rechner wechselt jetzt in den Ruhezustand. Wenn das Aufwachen fehlschlägt, können ungespeicherte Daten verloren gehen."
+
+msgid "Hibernation requested. Check the boot ID and open applications after waking."
+msgstr "Ruhezustand angefordert. Prüfen Sie nach dem Aufwachen die Startkennung und die geöffneten Anwendungen."
+
+msgid "The kernel does not offer hibernation."
+msgstr "Der Kernel bietet keinen Ruhezustand an."
+
+msgid "Enable a single disk swap area at startup large enough for RAM in Virtual Memory."
+msgstr "Aktivieren Sie unter „Virtueller Speicher“ beim Systemstart einen Auslagerungsbereich, der den gesamten Arbeitsspeicher aufnehmen kann."
+
+msgid "Preview only. Install plasma-system-extensions-service to apply changes."
+msgstr "Nur Vorschau. Installieren Sie plasma-system-extensions-service, um Änderungen zu übernehmen."
+
+msgid "Configured target %1 · Page offset %2"
+msgstr "Eingerichtetes Ziel %1 · Seitenversatz %2"
+
+msgid "Restart to use the new resume settings before testing hibernation."
+msgstr "Starten Sie den Rechner neu, bevor Sie den Ruhezustand mit den neuen Einstellungen testen."
+
+msgid "Resume from:"
+msgstr "Aufwachen von:"
+
+msgid "Suspend first, then hibernate"
+msgstr "Zuerst in den Bereitschaftsmodus, dann in den Ruhezustand wechseln"
+
+msgid "Delay (minutes):"
+msgstr "Verzögerung (Minuten):"
+
+msgid "Hibernation mode:"
+msgstr "Ruhezustandsmodus:"
+
+msgid "System default"
+msgstr "Systemvorgabe"
+
+msgid "Review repair"
+msgstr "Reparatur prüfen"
+
+msgid "Test hibernation…"
+msgstr "Ruhezustand testen …"
+
+msgid "Disable hibernation and rebuild the boot files. Keep all swap areas."
+msgstr "Ruhezustand deaktivieren und Startdateien neu erstellen. Alle Auslagerungsbereiche bleiben erhalten."
+
+msgid "Create and enable %1 GiB at %2 for startup."
+msgstr "%1 GiB unter %2 anlegen und beim Systemstart aktivieren."
+
+msgid "Use %1 (UUID=%2)."
+msgstr "%1 (UUID=%2) verwenden."
+
+msgid "Apply verifies the physical offset, updates sleep policy and rebuilds GRUB and the initial RAM disk. Restart before use. Unencrypted storage exposes saved memory."
+msgstr "Beim Anwenden wird der physische Versatz geprüft, die Energiesparrichtlinie aktualisiert und GRUB sowie die initiale RAM-Disk neu erstellt. Starten Sie den Rechner vor der Nutzung neu. Auf unverschlüsselten Datenträgern ist der gespeicherte Speicherinhalt einsehbar."
+
 msgid "No suitable swap area is available. Check Swap Methods."
 msgstr "Kein geeigneter Auslagerungsspeicher verfügbar. Prüfen Sie die Auslagerungsmethoden."
+
+msgid "Apply other changes separately before resizing."
+msgstr "Wenden Sie andere Änderungen vor der Größenänderung separat an."
+
+msgid "Check the resume target in Hibernation before resizing."
+msgstr "Prüfen Sie vor der Größenänderung das Ziel zum Aufwachen unter „Ruhezustand“."
+
+msgid "Keep at least %1 GiB for hibernation."
+msgstr "Halten Sie mindestens %1 GiB für den Ruhezustand frei."
 
 msgid "Choose at most %1 GiB to leave space for your files."
 msgstr "Wählen Sie höchstens %1 GiB, damit Platz für Ihre Dateien bleibt."
@@ -609,9 +730,6 @@ msgstr "Auslagerungsmethoden"
 msgid "Advanced"
 msgstr "Erweitert"
 
-msgid "Preview only. Install plasma-system-extensions-service to apply changes."
-msgstr "Nur Vorschau. Installieren Sie plasma-system-extensions-service, um Änderungen zu übernehmen."
-
 msgid "Zram is active or configured. Adding disk swap in Advanced can slow the system under memory pressure."
 msgstr "Zram ist aktiv oder eingerichtet. Zusätzlicher Auslagerungsspeicher auf einem Datenträger kann das System bei Speicherknappheit verlangsamen."
 
@@ -620,12 +738,6 @@ msgstr "Anderer Auslagerungsspeicher ist aktiv. Erweiterte Einstellungen gelten 
 
 msgid "Swap area:"
 msgstr "Auslagerungsbereich:"
-
-msgid "Use this area now"
-msgstr "Diesen Bereich jetzt verwenden"
-
-msgid "Enable swap"
-msgstr "Auslagerung aktivieren"
 
 msgid "Storage:"
 msgstr "Speicherort:"
@@ -642,6 +754,15 @@ msgstr "Beim Start verwenden"
 msgid "Priority (−1 for automatic):"
 msgstr "Priorität (−1 für automatisch):"
 
+msgid "Current priority:"
+msgstr "Aktuelle Priorität:"
+
+msgid "Use the same priority at startup"
+msgstr "Beim Start dieselbe Priorität verwenden"
+
+msgid "Startup priority:"
+msgstr "Priorität beim Start:"
+
 msgid "Use zswap for this session (system-wide)"
 msgstr "Zswap für diese Sitzung verwenden (systemweit)"
 
@@ -651,8 +772,14 @@ msgstr "Vorschlag von %1 GiB für aufgerundeten Arbeitsspeicher plus 1 GiB. Rich
 msgid "Suggested %1 GiB for %2 GiB of RAM. Start with a quarter of RAM, between 2 and 8 GiB."
 msgstr "Vorschlag von %1 GiB für %2 GiB RAM. Beginnen Sie mit einem Viertel des RAM, zwischen 2 und 8 GiB."
 
-msgid "Higher priorities are used first. Changing an active priority restarts that area. Existing sizes are fixed. Selecting another area discards pending edits."
-msgstr "Höhere Prioritäten haben Vorrang. Eine Prioritätsänderung startet den aktiven Bereich neu. Bestehende Größen bleiben fest. Die Auswahl eines anderen Bereichs verwirft ausstehende Änderungen."
+msgid "Higher priorities are used first. Changing an active priority restarts that area. Selecting another area discards pending edits."
+msgstr "Höhere Prioritäten werden zuerst verwendet. Eine Änderung der aktiven Priorität startet den Bereich neu. Die Auswahl eines anderen Bereichs verwirft ausstehende Änderungen."
+
+msgid "Replace %1 (%2 GiB) with a %3 GiB file. Swap will stop briefly. Save your work first."
+msgstr "%1 (%2 GiB) durch eine Datei mit %3 GiB ersetzen. Die Auslagerung wird kurz angehalten. Speichern Sie zuerst Ihre Arbeit."
+
+msgid "Recalculate the resume offset and rebuild the boot files. Restart before hibernating."
+msgstr "Versatz zum Aufwachen neu berechnen und Startdateien neu erstellen. Starten Sie den Rechner vor dem Ruhezustand neu."
 
 msgid "Review before Apply"
 msgstr "Vor dem Übernehmen prüfen"
@@ -672,6 +799,9 @@ msgstr "Beim Start aktiv"
 msgid "Off at startup"
 msgstr "Beim Start inaktiv"
 
+msgid "Current priority %1 · Startup priority %2"
+msgstr "Aktuelle Priorität %1 · Startpriorität %2"
+
 msgid "Priority %1"
 msgstr "Priorität %1"
 
@@ -687,26 +817,50 @@ msgstr "Die Auslagerung wird vorübergehend oder bis zur nächsten Aktivierung b
 msgid "Disk swap may expose memory contents on unencrypted storage. Disabling swap keeps the file."
 msgstr "Auf unverschlüsselten Datenträgern können Speicherinhalte offengelegt werden. Beim Deaktivieren bleibt die Datei erhalten."
 
-msgid "Current priority %1 · Startup priority %2"
-msgstr "Aktuelle Priorität %1 · Startpriorität %2"
+msgid "Refresh"
+msgstr "Aktualisieren"
 
-msgid "Check swap unit overrides in %1 before changing swap."
-msgstr "Prüfen Sie vor Änderungen die abweichenden Einstellungen für Auslagerungseinheiten in %1."
+msgid "Enable hibernation"
+msgstr "Ruhezustand aktivieren"
 
-msgid "Activate this file now to verify it before changing startup settings."
-msgstr "Aktivieren Sie die Datei jetzt, um sie vor dem Ändern der Starteinstellungen zu prüfen."
+msgid "Use this area now"
+msgstr "Diesen Bereich jetzt verwenden"
 
-msgid "Configured but inactive. Check the zram manager before adding disk swap."
-msgstr "Eingerichtet, aber inaktiv. Prüfen Sie die zram-Verwaltung vor dem Hinzufügen von Auslagerungsspeicher."
+msgid "Enable swap"
+msgstr "Auslagerung aktivieren"
 
-msgid "Virtual Memory"
-msgstr "Virtueller Speicher"
+msgid "Reading system information"
+msgstr "Systeminformationen werden gelesen"
 
-msgid "Current priority:"
-msgstr "Aktuelle Priorität:"
+msgid "The saved hibernation mode is unavailable. Select another mode or disable hibernation."
+msgstr "Der gespeicherte Ruhezustandsmodus ist nicht verfügbar. Wählen Sie einen anderen Modus oder deaktivieren Sie den Ruhezustand."
 
-msgid "Use the same priority at startup"
-msgstr "Beim Start dieselbe Priorität verwenden"
+msgid "Secure Boot"
+msgstr "Secure Boot"
 
-msgid "Startup priority:"
-msgstr "Priorität beim Start:"
+msgid "Enabled"
+msgstr "Aktiviert"
+
+msgid "Kernel lockdown"
+msgstr "Kernel-Sperre"
+
+msgid "Could not check whether the kernel offers hibernation."
+msgstr "Es konnte nicht geprüft werden, ob der Kernel den Ruhezustand anbietet."
+
+msgid "Secure Boot is on. Kernel lockdown blocks hibernation because the kernel cannot verify the saved memory image. Adding more swap will not help."
+msgstr "Secure Boot ist eingeschaltet. Die Kernel-Sperre verhindert den Ruhezustand, weil der Kernel das gespeicherte Speicherabbild nicht überprüfen kann. Mehr Auslagerungsspeicher hilft hier nicht."
+
+msgid "Kernel lockdown blocks hibernation because the kernel cannot verify the saved memory image. Adding more swap will not help."
+msgstr "Die Kernel-Sperre verhindert den Ruhezustand, weil der Kernel das gespeicherte Speicherabbild nicht überprüfen kann. Mehr Auslagerungsspeicher hilft hier nicht."
+
+msgid "Use Sleep for short breaks. It needs power. Save your work and shut down before the battery runs out."
+msgstr "Nutzen Sie für kurze Pausen den Bereitschaftsmodus. Er benötigt Strom. Speichern Sie Ihre Arbeit und fahren Sie den Rechner herunter, bevor der Akku leer ist."
+
+msgid "Save your work and shut down to avoid losing data when power runs out."
+msgstr "Speichern Sie Ihre Arbeit und fahren Sie den Rechner herunter, damit bei Stromausfall keine Daten verloren gehen."
+
+msgid "Open Power Management"
+msgstr "Energieverwaltung öffnen"
+
+msgid "Sleep is unavailable. Clear the suspend option to use hibernation alone."
+msgstr "Der Bereitschaftsmodus ist nicht verfügbar. Deaktivieren Sie diese Option, um nur den Ruhezustand zu verwenden."

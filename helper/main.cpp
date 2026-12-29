@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "snapshot.h"
+#include "sleep.h"
 #include <KLocalizedString>
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -13,6 +13,8 @@
 #include <QProcess>
 #include <QSaveFile>
 #include <QTimer>
+#include <QTemporaryDir>
+#include <algorithm>
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <sys/swap.h>
@@ -99,21 +101,157 @@ bool validExisting(const Target &target)
     return run("/usr/sbin/blkid", {"-p", "-o", "value", "-s", "TYPE", target.path}, "swap");
 }
 
-QString execute(const Setup &setup, const Target &target, int size, bool active, bool boot, int priority, int bootPriority, int zswap)
+// Keep the old boot files until both generators have succeeded.
+class BootUpdate
 {
-    const bool restart = target.active && (!active || target.priority != priority);
-    const bool changeCache = setup.compression != zswap;
+    struct Backup { QString path, saved; };
+    QList<Backup> backups;
+public:
+    bool save(const QString &path)
+    {
+        const auto saved = state + "boot-" + QString::number(backups.size());
+        struct stat st {};
+        const bool exists = !lstat(QFile::encodeName(path), &st);
+        if ((!exists && errno != ENOENT) || (exists && (!S_ISREG(st.st_mode) || st.st_uid || st.st_nlink != 1
+            || (st.st_mode & 0022) || !run("/usr/bin/cp", {"-aT", "--remove-destination", path, saved}))))
+            return false;
+        QFile record(state + "pending");
+        if (!record.open(QIODevice::Append) || record.write((path + " " + (exists ? saved : "-") + "\n").toUtf8()) < 0
+            || !record.flush() || fsync(record.handle()))
+            return false;
+        backups << Backup{path, exists ? saved : QString()};
+        return true;
+    }
+
+    bool restore()
+    {
+        bool ok = true;
+        for (auto it = backups.crbegin(); it != backups.crend(); ++it) {
+            if (it->saved.isEmpty())
+                ok &= !QFile::exists(it->path) || QFile::remove(it->path);
+            else {
+                const auto temp = it->path + ".pse-restore";
+                ok &= !QFileInfo::exists(temp) && run("/usr/bin/cp", {"-aT", it->saved, temp})
+                    && rename(QFile::encodeName(temp), QFile::encodeName(it->path)) == 0;
+            }
+        }
+        return ok;
+    }
+
+    bool verifyImage(const QString &image, const QByteArray &init)
+    {
+        QTemporaryDir unpack(state + "verify-XXXXXX");
+        if (!unpack.isValid() || !run("/usr/bin/unmkinitramfs", {image, unpack.path()}))
+            return false;
+        const QString conf = "/conf/conf.d/zz-plasma-resume";
+        return matches(unpack.path() + "/main" + conf, init) || matches(unpack.path() + conf, init);
+    }
+
+    bool write(const Target &target, int minutes, const QString &mode)
+    {
+        const bool enable = !target.path.isEmpty();
+        quint64 pages = 0;
+        if (enable) {
+            Snapshot fresh;
+            scan(fresh, Probe());
+            const auto area = fresh.swaps.value(target.path);
+            if (!area.active || !area.pages || !area.device || area.device->uuid != target.uuid || target.uuid.isEmpty()
+                || area.device != fresh.resolve("UUID=" + target.uuid) || area.size < fresh.memory.value("MemTotal")
+                || fresh.volatileSwap(area) || !validExisting(target))
+                return false;
+            pages = *area.pages;
+        }
+        const auto grub = Sleep::bootConfig(target.path, target.uuid, pages).toUtf8() + '\n';
+        const auto init = Sleep::initConfig(target.uuid).toUtf8() + '\n';
+        const auto policy = Sleep::sleepConfig(enable, minutes, mode).toUtf8() + '\n';
+        const QString config = "/boot/grub/grub.cfg";
+        auto kernels = QDir("/boot").entryList({"initrd.img-*"}, QDir::Files);
+        kernels.removeIf([](const QString &name) { return !QFileInfo("/boot/vmlinuz-" + name.mid(11)).isFile(); });
+        if (matches(Sleep::grub, grub) && matches(Sleep::init, init) && matches(Sleep::policy, policy)
+            && !kernels.isEmpty() && verifyGrub(config, grub)
+            && std::ranges::all_of(kernels, [&](const QString &kernel) { return verifyImage("/boot/" + kernel, init); }))
+            return true;
+        for (const auto dir : {"/etc/default/grub.d", "/etc/systemd/sleep.conf.d"}) {
+            if (!QFileInfo::exists(dir) && (mkdir(dir, 0755) || chmod(dir, 0755)))
+                return false;
+        }
+        if (kernels.isEmpty())
+            return false;
+        for (const auto &file : {Sleep::grub, Sleep::init, Sleep::policy}) {
+            if (!save(file))
+                return false;
+        }
+        if (!save(config))
+            return false;
+        auto output = [](const QString &file, const QByteArray &data) {
+            return replace(file, data) && chmod(QFile::encodeName(file), 0644) == 0 && matches(file, data);
+        };
+        if (!output(Sleep::grub, grub) || !output(Sleep::init, init) || !output(Sleep::policy, policy))
+            return false;
+        for (const auto &kernel : kernels) {
+            const auto version = kernel.mid(11);
+            const auto image = "/boot/" + kernel;
+            if (!save(image) || !run("/usr/sbin/update-initramfs", {"-u", "-k", version})
+                || !verifyImage(image, init))
+                return false;
+        }
+        if (!run("/usr/sbin/update-grub", {}))
+            return false;
+        return verifyGrub(config, grub) && Probe().collect().sleepError.isEmpty();
+    }
+
+    bool verifyGrub(const QString &config, const QByteArray &grub)
+    {
+        QFile file(config);
+        if (!file.open(QIODevice::ReadOnly))
+            return false;
+        const auto args = grub.split('\n')[1].split(' ').mid(1).join(' ').chopped(1);
+        bool found = false;
+        bool foreign = false;
+        for (const auto &line : file.readAll().split('\n')) {
+            const auto entry = line.simplified();
+            if (entry == "### BEGIN /etc/grub.d/30_os-prober ###")
+                foreign = true;
+            if (entry == "### END /etc/grub.d/30_os-prober ###")
+                foreign = false;
+            if (foreign)
+                continue;
+            if (entry.startsWith("linux ") && entry.contains("/vmlinuz-")) {
+                Evidence generated;
+                generated.commandLine.text = QString::fromUtf8(entry);
+                if (Sleep::liveArguments(generated) != QString::fromUtf8(args).split(' '))
+                    return false;
+                found = true;
+            }
+        }
+        return found && !foreign;
+    }
+};
+
+QString execute(const Setup &setup, const Target &target, int size, bool active, bool boot, int priority, int bootPriority, int zswap,
+                int minutes = -1, const QString &mode = {})
+{
+    const bool resize = size && !target.create;
+    const bool restart = target.active && (!active || resize || target.priority != priority);
+    const QString output = resize ? target.path + ".replacement" : target.path;
+    const auto staged = QFile::encodeName(output);
     const auto path = QFile::encodeName(target.path);
+    const auto exchange = [&] { return renameat2(AT_FDCWD, path, AT_FDCWD, staged, RENAME_EXCHANGE) == 0; };
+    const bool changeCache = setup.compression != zswap;
     if (!setup.view["block"].toString().isEmpty() || priority < -1 || priority > 32767 || bootPriority < -1 || bootPriority > 32767
         || (changeCache && (setup.compression < 0 || zswap < 0 || zswap > 1))
-        || (target.create ? (!active || size < 1 || size > setup.limit) : size != 0))
+        || ((target.create || resize) ? (!active || size < 1 || size > setup.limit) : size != 0))
         return i18n("Invalid or unavailable swap settings. Refresh and check available space.");
-    if (target.protectedResume && (restart || (target.boot && !boot)))
+    if (target.protectedResume && !resize && (restart || (target.boot && !boot)))
         return i18n("Cannot retire a possible resume target. Check Hibernation.");
     if (restart && !canStopSwap(setup.available, target.used))
         return i18n("Not enough available RAM to stop swap safely. Close applications and refresh.");
-    if (!target.create && !validExisting(target))
+    if (!path.isEmpty() && !target.create && !validExisting(target))
         return i18n("Cannot confirm the swap signature, identity or ownership.");
+    if (resize && (QFileInfo::exists(output) || QFileInfo(output).isSymLink()
+        || (setup.filesystem == "btrfs" && (!btrfsIssue("/pse-swap").isEmpty()
+            || !run("/usr/bin/btrfs", {"subvolume", "show", "/pse-swap"})))))
+        return i18n("Check the swap directory and remove any conflict with the replacement path.");
     const auto updated = startupTable(setup, target, boot, bootPriority);
     const bool edit = updated != setup.fstab;
     struct stat st {};
@@ -133,35 +271,44 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         return i18n("Startup settings changed or the backup failed. Refresh and try again.");
 
     bool created = false, subvolume = false, stopped = false, started = false, written = false, cached = false;
+    BootUpdate bootUpdate;
+    bool exchanged = false;
     auto apply = [&]() -> bool {
-        if (target.create) {
+        if (target.create || resize) {
             if (setup.filesystem == "btrfs") {
-                if (!run("/usr/bin/btrfs", {"subvolume", "create", "/pse-swap"}))
+                if (!resize && !run("/usr/bin/btrfs", {"subvolume", "create", "/pse-swap"}))
                     return false;
-                subvolume = true;
-                if (chmod("/pse-swap", 0755))
+                subvolume = !resize;
+                if (!resize && chmod("/pse-swap", 0755))
                     return false;
                 created = true;
-                if (!run("/usr/bin/btrfs", {"filesystem", "mkswapfile", "--size", QString::number(size) + "G", target.path})
-                    || !run("/usr/bin/btrfs", {"inspect-internal", "map-swapfile", "-r", target.path}))
+                if (!run("/usr/bin/btrfs", {"filesystem", "mkswapfile", "--size", QString::number(size) + "G", output})
+                    || !run("/usr/bin/btrfs", {"inspect-internal", "map-swapfile", "-r", output}))
                     return false;
             } else {
-                const int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+                const int fd = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
                 if (fd < 0)
                     return false;
                 created = true;
                 const auto error = posix_fallocate(fd, 0, qint64(size) << 30);
                 close(fd);
-                if (error || !run("/usr/sbin/mkswap", {target.path}))
+                if (error || !run("/usr/sbin/mkswap", {output}))
                     return false;
             }
-            if (!validExisting(target))
+            auto candidate = target;
+            candidate.path = output;
+            if (!validExisting(candidate) || QFileInfo(output).size() != (qint64(size) << 30))
                 return false;
         }
         if (restart) {
             if (!stopSwap(target.path))
                 return false;
             stopped = true;
+            if (resize) {
+                if (!exchange())
+                    return false;
+                exchanged = true;
+            }
         }
         if (active && (!target.active || restart)) {
             if (!activate(path, priority))
@@ -177,22 +324,42 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
                 return false;
             written = true;
         }
-        return matches(table, updated);
+        if (!matches(table, updated))
+            return false;
+        if (minutes >= 0) {
+            auto selected = target;
+            if (target.create) {
+                Snapshot fresh;
+                scan(fresh, Probe());
+                for (const auto &t : swapSetup(fresh).targets)
+                    if (t.path == target.path && t.eligible)
+                        selected = t;
+                if (selected.create)
+                    return false;
+            }
+            if (!bootUpdate.write(selected, minutes, mode))
+                return false;
+        }
+        return true;
     };
     if (apply()) {
+        if (exchanged && !QFile::remove(output))
+            return i18n("The new swap is active. Check the retained file and recovery journal.");
         if (!QFile::remove(state + "pending"))
             return i18n("Applied. Check the recovery journal before the next change.");
         return {};
     }
-    bool restored = !written || replace(table, setup.fstab, updated);
+    bool restored = bootUpdate.restore();
+    restored &= !written || replace(table, setup.fstab, updated);
     if (cached && !matches(cache, setup.compression ? "Y\n" : "N\n"))
         restored &= compression(setup.compression, cached);
-    if (started)
-        restored &= stopSwap(target.path);
-    if (stopped)
+    const bool inactive = !started || stopSwap(target.path);
+    const bool original = !exchanged || (inactive && exchange());
+    restored &= inactive && original;
+    if (stopped && original)
         restored &= activate(path, target.priority);
-    if (created && restored && QFile::exists(target.path))
-        restored = QFile::remove(target.path);
+    if (created && restored && QFile::exists(output))
+        restored = QFile::remove(output);
     if (subvolume && restored)
         restored = run("/usr/bin/btrfs", {"subvolume", "delete", "/pse-swap"});
     if (restored && QFile::remove(state + "pending"))
@@ -217,34 +384,130 @@ public Q_SLOTS:
     QString Apply(QString stamp, int size, bool active, bool boot, int priority, int bootPriority, int zswap)
     {
         idle.start();
-        const auto caller = message().service();
-        auto authorize = [&](const QString &action) {
-            return run("/usr/bin/pkcheck", {"--system-bus-name", caller, "--allow-user-interaction",
-                                           "--action-id", "org.kde.plasmaswap." + action});
-        };
-        if (!authorize(size == 0 ? "configure" : "create")) {
-            sendErrorReply(QDBusError::AccessDenied, i18n("Authorization denied. No settings changed."));
+        if (!allowed(size == 0 ? "configure" : "create"))
             return {};
-        }
         Snapshot snapshot;
         scan(snapshot, Probe());
         auto setup = swapSetup(snapshot);
         if (setup.compression != zswap) {
-            if (!authorize("compression")) {
-                sendErrorReply(QDBusError::AccessDenied, i18n("Compression authorization denied. No settings changed."));
+            if (!allowed("compression"))
                 return {};
-            }
             Snapshot fresh;
             scan(fresh, Probe());
             setup = swapSetup(fresh);
         }
-        if (!connection().interface()->isServiceRegistered(caller).value())
+        if (!connection().interface()->isServiceRegistered(message().service()).value())
             return i18n("The requesting application closed.");
         for (const auto &t : setup.targets) {
             if (t.stamp == stamp && t.create == (size > 0))
                 return execute(setup, t, size, active, boot, priority, bootPriority, zswap);
         }
         return i18n("Swap or startup settings changed. Refresh and review the new settings.");
+    }
+    QString Review(QString stamp)
+    {
+        idle.start();
+        if (!allowed("review"))
+            return {};
+        Snapshot fresh;
+        scan(fresh, Probe());
+        const auto setup = swapSetup(fresh);
+        const auto policy = setup.view["hibernation"].toMap();
+        if (!policy["error"].toString().isEmpty() || !policy["supported"].toBool()
+            || !setup.view["block"].toString().isEmpty()) {
+            sendErrorReply(QDBusError::Failed, i18n("Cannot verify boot or sleep settings. Refresh and review the new settings."));
+            return {};
+        }
+        for (const auto &target : setup.targets) {
+            if (stamp == target.stamp && target.eligible && validExisting(target)) {
+                const auto area = fresh.swaps.value(target.path);
+                if (area.pages)
+                    return QString::number(*area.pages);
+            }
+        }
+        sendErrorReply(QDBusError::Failed, i18n("Cannot verify the current resume target. Refresh and try again."));
+        return {};
+    }
+
+    QString Resize(QString stamp, int size)
+    {
+        idle.start();
+        if (!allowed("resize"))
+            return {};
+        Snapshot fresh;
+        scan(fresh, Probe());
+        auto setup = swapSetup(fresh);
+        for (const auto &t : setup.targets) {
+            if (t.stamp != stamp || !t.size || !t.active || size <= 0 || size == t.size)
+                continue;
+            if (t.protectedResume && (!t.repairable || size < setup.view["sleep"].toInt()))
+                return i18n("Cannot safely replace the resume target. Check Hibernation.");
+            if (t.protectedResume) {
+                if (!allowed("hibernate"))
+                    return {};
+                Snapshot checked;
+                scan(checked, Probe());
+                const auto verified = swapSetup(checked);
+                const auto policy = verified.view["hibernation"].toMap();
+                for (const auto &current : verified.targets) {
+                    if (current.stamp == stamp && current.repairable && current.size && current.active)
+                        return execute(verified, current, size, true, current.boot, current.priority, current.bootPriority, verified.compression,
+                                       policy["minutes"].toInt(), policy["mode"].toString());
+                }
+                break;
+            }
+            return execute(setup, t, size, true, t.boot, t.priority, t.bootPriority, setup.compression);
+        }
+        return i18n("Swap or startup settings changed. Refresh and review the new settings.");
+    }
+
+    QString Hibernate(QString stamp, QString area, int minutes, QString mode)
+    {
+        idle.start();
+        if (!allowed("hibernate"))
+            return {};
+        Snapshot snapshot;
+        scan(snapshot, Probe());
+        auto setup = swapSetup(snapshot);
+        bool create = false;
+        for (const auto &t : setup.targets)
+            create |= t.create && t.stamp == area;
+        if (create) {
+            if (!allowed("create"))
+                return {};
+            Snapshot checked;
+            scan(checked, Probe());
+            setup = swapSetup(checked);
+        }
+        auto policy = setup.view["hibernation"].toMap();
+        if (!area.isEmpty() && !policy["supported"].toBool())
+            return policy["reason"].toString();
+        if (stamp != policy["stamp"].toString() || !policy["error"].toString().isEmpty()
+            || minutes < 0 || minutes > 1440 || (minutes > 0 && !policy["suspend"].toBool())
+            || (!mode.isEmpty() && !policy["modes"].toStringList().contains(mode))
+            || !connection().interface()->isServiceRegistered(message().service()).value())
+            return i18n("Cannot verify boot or sleep settings. Refresh and review the new settings.");
+        if (area.isEmpty() && policy["enabled"].toBool() && !minutes && mode.isEmpty())
+            return execute(setup, {}, 0, false, false, -1, -1, setup.compression, 0, {});
+        for (const auto &t : setup.targets) {
+            if (t.stamp == area && policy["supported"].toBool()
+                && (t.eligible || (create && t.create && !setup.view["zram"].toBool())))
+                return execute(setup, t, t.create ? setup.view["sleep"].toInt() : 0, true, true,
+                               t.priority, t.bootPriority, setup.compression, minutes, mode);
+        }
+        return i18n("No eligible resume area. Check Virtual Memory.");
+    }
+
+private:
+    bool allowed(const QString &action)
+    {
+        const auto caller = message().service();
+        if (run("/usr/bin/pkcheck", {"--system-bus-name", caller, "--allow-user-interaction",
+                                    "--action-id", "org.kde.plasmaswap." + action})
+            && connection().interface()->isServiceRegistered(caller).value())
+            return true;
+        sendErrorReply(QDBusError::AccessDenied, i18n("Authorization denied. No settings changed."));
+        return false;
     }
 };
 

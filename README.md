@@ -1,14 +1,19 @@
 # Plasma System Extensions
 
-**Set up swap from KDE System Settings.** When memory runs low, Linux can move less-used data out of RAM. Open **Virtual Memory**, turn on **Enable swap**, review the suggested storage and size, then choose **Apply**.
+**Set up swap and hibernation from KDE System Settings.** When memory runs low, Linux can move less-used data out of RAM. Open **Virtual Memory**, turn on **Enable swap** in the upper right, review the suggested storage and size, then choose **Apply**.
 
 - **Overview** reuses an eligible swap area or offers a new file. You can adjust the file size and allow room for hibernation.
 - **Swap Methods** explains what your machine supports. A fully partitioned disk can still have space for a file.
 - **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
+- **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
 
-**0.2 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
+**0.3 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
+
+## Why is hibernation unavailable?
+
+Open **Hibernation** to check Secure Boot, kernel lockdown and the sleep states your kernel offers. Secure Boot alone does not tell you whether hibernation works. If lockdown blocks it, a larger swap file will not help. Open **Power Management** to choose Sleep for short breaks. Save your work and shut down before the battery runs out.
 
 ## When a swap file moves
 
@@ -16,7 +21,7 @@ Suppose you recreate a swap file at the same path. Linux can use the new file ri
 
 In the [ext4 test case](docs/testing.md#what-the-checks-showed), Virtual Memory and Hibernation both find the same file. Hibernation shows that the boot settings point to page **32** and the file now starts at page **64**. It previews `resume_offset=64` so you can see exactly what changed.
 
-Hibernation, Disk Encryption and Trusted Platform Module remain read-only. The preview does not change resume settings. If Linux restricts access to a swap file, the page explains what it could not verify. A matching offset alone cannot guarantee a successful resume.
+On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a private file after authorization. When you resize a managed resume file, the service calculates its new position and rebuilds the boot files. Restart before hibernating. Disk Encryption and Trusted Platform Module remain read-only. If Linux restricts access to a swap file, the page explains what it could not verify. A matching offset alone cannot guarantee a successful resume.
 
 ## Find a page
 
@@ -29,7 +34,7 @@ Hibernation, Disk Encryption and Trusted Platform Module remain read-only. The p
 
 Press **F5** to refresh or **Page Up** and **Page Down** to scroll. The pages are available in English and German.
 
-## Try 0.2 without installing it
+## Try 0.3 without installing it
 
 On a Debian 13 Plasma desktop, run these commands from the repository root. Only the dependencies need administrator access.
 

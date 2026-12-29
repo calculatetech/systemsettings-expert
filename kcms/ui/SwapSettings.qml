@@ -26,18 +26,24 @@ ColumnLayout {
     property int sizeGiB: 1
     readonly property int suggested: hibernate ? dataSet.sleep || 1 : dataSet.normal || 1
     readonly property bool creating: !!target && target.create
-    readonly property bool changed: !!target && (enabledNow !== target.active || atBoot !== target.boot
+    readonly property bool canToggle: !!target && (!manual || advanced)
+    readonly property bool resizing: !!target?.size && enabledNow && sizeGiB !== target.size
+    readonly property bool changed: resizing || settingsChanged
+    readonly property bool settingsChanged: !!target && (enabledNow !== target.active || atBoot !== target.boot
         || (enabledNow && priority !== target.priority) || (atBoot && startupPriority !== target.bootPriority)
         || (dataSet.compression >= 0 && cache !== !!dataSet.compression))
     readonly property int startupPriority: linked ? priority : bootPriority
     readonly property bool restart: !!target && target.active && (!enabledNow || priority !== target.priority)
     readonly property bool manual: !!dataSet.zram || dataSet.active > (target?.active ? 1 : 0)
     readonly property string issue: dataSet.block || (!target ? i18nd("plasma-system-extensions", "No suitable swap area is available. Check Swap Methods.")
-        : creating && enabledNow && sizeGiB > dataSet.limit ? i18nd("plasma-system-extensions", "Choose at most %1 GiB to leave space for your files.", dataSet.limit)
+        : resizing && settingsChanged ? i18nd("plasma-system-extensions", "Apply other changes separately before resizing.")
+        : resizing && target.guarded && !target.repairable ? i18nd("plasma-system-extensions", "Check the resume target in Hibernation before resizing.")
+        : resizing && target.guarded && sizeGiB < dataSet.sleep ? i18nd("plasma-system-extensions", "Keep at least %1 GiB for hibernation.", dataSet.sleep)
+        : (resizing || creating) && enabledNow && sizeGiB > dataSet.limit ? i18nd("plasma-system-extensions", "Choose at most %1 GiB to leave space for your files.", dataSet.limit)
         : target.guarded && (restart || (target.boot && !atBoot)) ? i18nd("plasma-system-extensions", "Resume may depend on this swap. Check Hibernation before disabling it or changing its priority.")
         : target.file && !target.active && !enabledNow && atBoot && (!target.boot || startupPriority !== target.bootPriority)
             ? i18nd("plasma-system-extensions", "Activate this file now to verify it before changing startup settings.")
-        : restart && !target.headroom ? i18nd("plasma-system-extensions", "Close applications to free memory before stopping swap.")
+        : (restart || resizing) && !target.headroom ? i18nd("plasma-system-extensions", "Close applications to free memory before stopping swap.")
         : creating && !enabledNow && changed ? i18nd("plasma-system-extensions", "Enable the new file before applying changes.") : "")
     readonly property bool pending: changed && kcm.installed && !kcm.busy
 
@@ -50,14 +56,12 @@ ColumnLayout {
         linked = !target?.configured || priority === bootPriority
         cache = dataSet.compression === 1
         hibernate = false
-        sizeGiB = suggested
+        sizeGiB = target?.size || suggested
     }
     function toggle(on) {
         enabledNow = on
-        if (!advanced || (creating && on))
+        if (!advanced || (creating && !on))
             atBoot = on
-        if (creating && !on)
-            atBoot = false
         if (!advanced && dataSet.compression >= 0 && !dataSet.zram)
             cache = on || dataSet.compression === 1
     }
@@ -77,6 +81,8 @@ ColumnLayout {
         function onSaveRequested() {
             if (form.issue)
                 kcm.result = form.issue
+            else if (form.pending && form.resizing)
+                kcm.resizeSwap(form.target.stamp, form.sizeGiB)
             else if (form.pending)
                 kcm.submit(form.target.stamp, form.creating ? form.sizeGiB : 0, form.enabledNow,
                            form.atBoot, form.priority, form.startupPriority, form.dataSet.compression < 0 ? -1 : Number(form.cache))
@@ -141,12 +147,6 @@ ColumnLayout {
                 currentIndex: form.index
                 onActivated: i => form.selectArea(i)
             }
-            Controls.Switch {
-                objectName: "enableSwap"
-                text: form.advanced ? i18nd("plasma-system-extensions", "Use this area now") : i18nd("plasma-system-extensions", "Enable swap")
-                checked: form.enabledNow
-                onToggled: form.toggle(checked)
-            }
             Controls.Label {
                 visible: !form.advanced
                 Kirigami.FormData.label: i18nd("plasma-system-extensions", "Storage:")
@@ -154,6 +154,7 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
             Controls.CheckBox {
+                enabled: form.enabledNow
                 visible: form.creating
                 text: i18nd("plasma-system-extensions", "Allow space for hibernation")
                 checked: form.hibernate
@@ -164,7 +165,8 @@ ColumnLayout {
             }
             Controls.SpinBox {
                 objectName: "swapSize"
-                visible: form.creating
+                enabled: form.enabledNow
+                visible: form.creating || !!form.target?.size
                 Kirigami.FormData.label: i18nd("plasma-system-extensions", "Size (GiB):")
                 editable: true
                 from: 1
@@ -173,6 +175,7 @@ ColumnLayout {
                 onValueModified: form.sizeGiB = value
             }
             Controls.CheckBox {
+                enabled: form.enabledNow
                 visible: form.advanced
                 text: i18nd("plasma-system-extensions", "Use at startup")
                 checked: form.atBoot
@@ -180,7 +183,7 @@ ColumnLayout {
             }
             Controls.SpinBox {
                 visible: form.advanced
-                enabled: form.enabledNow || (form.linked && form.atBoot)
+                enabled: form.enabledNow
                 Kirigami.FormData.label: form.linked ? i18nd("plasma-system-extensions", "Priority (−1 for automatic):")
                     : i18nd("plasma-system-extensions", "Current priority:")
                 from: -1
@@ -190,6 +193,7 @@ ColumnLayout {
                 onValueModified: form.priority = value
             }
             Controls.CheckBox {
+                enabled: form.enabledNow
                 visible: form.advanced
                 text: i18nd("plasma-system-extensions", "Use the same priority at startup")
                 checked: form.linked
@@ -198,7 +202,7 @@ ColumnLayout {
             }
             Controls.SpinBox {
                 visible: form.advanced && !form.linked
-                enabled: form.atBoot
+                enabled: form.enabledNow && form.atBoot
                 Kirigami.FormData.label: i18nd("plasma-system-extensions", "Startup priority:")
                 from: -1
                 to: 32767
@@ -207,6 +211,7 @@ ColumnLayout {
                 onValueModified: form.bootPriority = value
             }
             Controls.CheckBox {
+                enabled: form.enabledNow
                 visible: form.advanced && form.dataSet.compression >= 0
                 text: i18nd("plasma-system-extensions", "Use zswap for this session (system-wide)")
                 checked: form.cache
@@ -221,7 +226,7 @@ ColumnLayout {
         }
         Note {
             visible: form.advanced
-            text: i18nd("plasma-system-extensions", "Higher priorities are used first. Changing an active priority restarts that area. Existing sizes are fixed. Selecting another area discards pending edits.")
+            text: i18nd("plasma-system-extensions", "Higher priorities are used first. Changing an active priority restarts that area. Selecting another area discards pending edits.")
         }
     }
     Note {
@@ -230,7 +235,12 @@ ColumnLayout {
         color: Kirigami.Theme.negativeTextColor
     }
     Note {
-        visible: form.changed && !form.issue
+        visible: form.resizing && !form.issue
+        text: i18nd("plasma-system-extensions", "Replace %1 (%2 GiB) with a %3 GiB file. Swap will stop briefly. Save your work first.", form.target?.path || "", form.target?.size || 0, form.sizeGiB)
+            + (form.target?.guarded ? "\n" + i18nd("plasma-system-extensions", "Recalculate the resume offset and rebuild the boot files. Restart before hibernating.") : "")
+    }
+    Note {
+        visible: form.settingsChanged && !form.issue
         text: i18nd("plasma-system-extensions", "Review before Apply") + "\n"
             + (form.creating ? i18nd("plasma-system-extensions", "Create %1 (%2 GiB).", form.target.path, form.sizeGiB) : form.target?.path || "") + "\n"
             + (form.enabledNow ? i18nd("plasma-system-extensions", "Active now") : i18nd("plasma-system-extensions", "Inactive now")) + " · "

@@ -26,11 +26,15 @@ struct Tpm {
 struct Evidence {
     Reading memory, swaps, blocks, fstab, crypttab, commandLine, initResume;
     Reading resume, offset, states, logind;
+    Reading lockdown;
+    int secureBoot = -1;
     Reading grub, kernelCmdline;
     QList<Unit> units;
     QStringList unitErrors;
     QList<Tpm> tpms;
     QString tpmError;
+    QString sleepGrub, sleepInit, sleepPolicy, sleepError;
+    QStringList sleepModes;
     QString rootFs, rootIdentity, newPath, fileIssue;
     qint64 freeBytes = -1;
     int compression = -1;

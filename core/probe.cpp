@@ -3,6 +3,7 @@
 
 #include "probe.h"
 #include "setup.h"
+#include "sleep.h"
 
 #include <KLocalizedString>
 #include <QDBusConnection>
@@ -186,8 +187,8 @@ Evidence Probe::collect() const
     e.fstab = readFile("/etc/fstab");
     e.crypttab = readFile("/etc/crypttab", true);
     e.commandLine = readFile("/proc/cmdline");
-    e.initResume = readFile("/etc/initramfs-tools/conf.d/resume", true);
     e.grub = readFile("/etc/default/grub", true);
+    QString adminGrub = e.grub.text;
     const QDir grubDefaults("/etc/default/grub.d");
     if (grubDefaults.exists() && !grubDefaults.isReadable())
         e.grub.error = i18n("Permission denied");
@@ -196,12 +197,85 @@ Evidence Probe::collect() const
         const auto part = QFileInfo(path).isFile() ? readFile(path) : Reading{{}, i18n("Cannot read this source")};
         if (!part.error.isEmpty())
             e.grub.error = part.error;
+        if (path != Sleep::grub)
+            adminGrub += "\n" + part.text;
         e.grub.text += "\n" + part.text;
     }
     e.kernelCmdline = readFile("/etc/kernel/cmdline", true);
     e.resume = readFile("/sys/power/resume");
     e.offset = readFile("/sys/power/resume_offset");
     e.states = readFile("/sys/power/state");
+    // efivarfs prefixes each value with four bytes of variable attributes.
+    const auto flag = [](const QString &name) {
+        QFile file("/sys/firmware/efi/efivars/" + name + "-8be4df61-93ca-11d2-aa0d-00e098032b8c");
+        if (!file.open(QIODevice::ReadOnly))
+            return -1;
+        const auto data = file.read(6);
+        return data.size() == 5 && (data[4] == 0 || data[4] == 1) ? int(data[4]) : -1;
+    };
+    const int secure = flag("SecureBoot");
+    const int setup = flag("SetupMode");
+    if (secure == 0 || setup == 1)
+        e.secureBoot = 0;
+    else if (secure == 1 && setup == 0)
+        e.secureBoot = 1;
+    e.lockdown = readFile("/sys/kernel/security/lockdown");
+    auto managedFile = [&](const QString &path) {
+        const auto input = readFile(path, true);
+        if (!input.error.isEmpty() || QFileInfo(path).isSymLink())
+            e.sleepError = i18n("Cannot verify the managed sleep settings.");
+        return input.text;
+    };
+    e.sleepGrub = managedFile(Sleep::grub);
+    e.sleepInit = managedFile(Sleep::init);
+    e.sleepPolicy = managedFile(Sleep::policy);
+    e.sleepModes = readFile("/sys/power/disk").text.remove('[').remove(']').split(' ', Qt::SkipEmptyParts);
+    e.sleepModes = e.sleepModes.filter(QRegularExpression("^(platform|shutdown|reboot|suspend)$"));
+    const QDir variables("/sys/firmware/efi/efivars");
+    if (!variables.entryList({"StubInfo-*", "LoaderEntrySelected-*"}, QDir::Files).isEmpty()
+        || !QFileInfo::exists("/boot/grub/grub.cfg") || !QFileInfo::exists("/etc/default/grub")
+        || !QFileInfo("/usr/sbin/mkinitramfs").isExecutable() || !QFileInfo("/usr/sbin/grub-mkconfig").isExecutable()
+        || !QFileInfo("/usr/sbin/update-initramfs").isExecutable() || !QFileInfo("/usr/sbin/update-grub").isExecutable()
+        || QFileInfo::exists("/usr/bin/dracut") || QFileInfo::exists("/run/systemd/boot-loader-entries") || QFileInfo::exists("/etc/kernel/uki.conf"))
+        e.sleepError = i18n("Boot repair requires GRUB and initramfs-tools. Other setups are inspection only.");
+    // Mirror mkinitramfs: local files mask vendor files of the same name.
+    const QDir local("/etc/initramfs-tools/conf.d");
+    static const QRegularExpression namePattern("^[a-zA-Z0-9][a-zA-Z0-9._-]*$");
+    static const QRegularExpression assignment(R"((?:^|\n)(?!\s*#)[^\n]*\bRESUME\s*=)");
+    auto collectResume = [&](const QString &path) {
+        const auto input = readFile(path);
+        if (!input.error.isEmpty()) {
+            e.sleepError = i18n("Cannot verify the managed sleep settings.");
+            if (path.endsWith("/resume"))
+                e.initResume.error = input.error;
+        }
+        if (path.endsWith("/resume") || input.text.contains("RESUME"))
+            e.initResume.text += "\n" + input.text;
+        if (path != Sleep::init && input.text.contains(assignment))
+            e.sleepError = i18n("An administrator sets resume arguments outside this page. Check the boot configuration.");
+    };
+    if (QFileInfo::exists("/etc/initramfs-tools/initramfs.conf"))
+        collectResume("/etc/initramfs-tools/initramfs.conf");
+    for (const auto &dir : {QDir("/usr/share/initramfs-tools/conf.d"), local}) {
+        for (const auto &name : dir.entryList(QDir::Files, QDir::Name)) {
+            if (namePattern.match(name).hasMatch() && !name.contains(".dpkg-") && (dir == local || !local.exists(name)))
+                collectResume(dir.filePath(name));
+        }
+    }
+    static const QRegularExpression overrideArgs(R"((?:^|[\s"'])(?:noresume\b|nohibernate\b|hibernate=no(?:resume)?\b|resume(?:[_-]offset)?=))");
+    auto bootLines = (adminGrub + "\n" + e.kernelCmdline.text).split('\n');
+    bootLines.removeIf([](const QString &line) { return line.trimmed().startsWith('#'); });
+    if (bootLines.join('\n').contains(overrideArgs))
+        e.sleepError = i18n("An administrator sets resume arguments outside this page. Check the boot configuration.");
+    const auto config = run("/usr/bin/systemd-analyze", {"cat-config", "systemd/sleep.conf"});
+    auto other = config.text;
+    const auto managed = "# " + Sleep::policy + "\n" + e.sleepPolicy;
+    if (!e.sleepPolicy.isEmpty() && other.contains(managed))
+        other.remove(other.indexOf(managed), managed.size());
+    static const QRegularExpression sleepOverride(R"((?:^|\n)\s*(?:AllowHibernation|AllowSuspendThenHibernate|HibernateMode|HibernateDelaySec)\s*=)");
+    if (e.sleepError.isEmpty() && (!config.error.isEmpty() || other.contains(sleepOverride)
+        || (!e.sleepPolicy.isEmpty() && !config.text.contains(managed))))
+        e.sleepError = i18n("Check existing systemd sleep overrides before changing policy.");
     swapUnits(e);
     probeSetup(e);
     for (const auto service : {"zramswap.service", "zram-config.service"}) {

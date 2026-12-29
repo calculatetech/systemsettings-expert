@@ -42,6 +42,7 @@ struct Snapshot {
     bool activityKnown = false;
 
     const Device *resolve(const QString &spec) const;
+    bool volatileSwap(const Swap &area) const;
     Swap &area(const QString &spec);
 };
 

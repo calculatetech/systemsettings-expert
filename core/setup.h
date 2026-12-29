@@ -11,6 +11,9 @@ struct Evidence;
 struct Target {
     QString path, spec, stamp, number;
     bool create = false, active = false, boot = false, protectedResume = false;
+    int size = 0;
+    QString uuid;
+    bool eligible = false, repairable = false;
     int priority = -1, bootPriority = -1, line = -1;
     qint64 used = 0;
 };

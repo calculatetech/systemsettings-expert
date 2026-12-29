@@ -26,4 +26,31 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.kde.plasmaswap.resize">
+    <description>Allow the user to replace a managed swap file</description>
+    <message>Authentication is required to replace a managed swap file</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.hibernate">
+    <description>Allow the user to update hibernation, boot files and sleep policy</description>
+    <message>Authentication is required to update hibernation, boot files and sleep policy</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.review">
+    <description>Allow the user to verify the physical position of a resume target</description>
+    <message>Authentication is required to verify the physical position of a resume target</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

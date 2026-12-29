@@ -1,0 +1,79 @@
+// SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#include "sleep.h"
+#include <KLocalizedString>
+#include <QRegularExpression>
+
+namespace Sleep {
+QString bootConfig(const QString &path, const QString &uuid, quint64 pages)
+{
+    QString args = "noresume";
+    if (!uuid.isEmpty()) {
+        args = "resume=UUID=" + uuid;
+        if (pages)
+            args += " resume_offset=" + QString::number(pages);
+    }
+    return "# Plasma System Extensions " + path + "\nGRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX " + args + '"';
+}
+
+QString initConfig(const QString &uuid)
+{
+    return "# Plasma System Extensions\nRESUME=" + (uuid.isEmpty() ? QString("none") : "UUID=" + uuid);
+}
+
+QString sleepConfig(bool enabled, int minutes, const QString &mode)
+{
+    QString text = "# Plasma System Extensions\n[Sleep]\nAllowHibernation=";
+    text += enabled ? "yes" : "no";
+    text += minutes ? "\nAllowSuspendThenHibernate=yes\nHibernateDelaySec=" + QString::number(minutes) + "min"
+                    : "\nAllowSuspendThenHibernate=no";
+    if (!mode.isEmpty())
+        text += "\nHibernateMode=" + mode;
+    return text;
+}
+
+QVariantMap settings(const Evidence &e)
+{
+    const auto &g = e.sleepGrub;
+    const bool configured = !g.isNull();
+    const auto path = g.section('\n', 0, 0).mid(QString("# Plasma System Extensions ").size());
+    const auto uuid = g.section("resume=UUID=", 1).section(' ', 0, 0).remove('"');
+    const auto pages = g.section("resume_offset=", 1).remove('"').toULongLong();
+    const auto minutes = e.sleepPolicy.section("HibernateDelaySec=", 1).section("min", 0, 0).toInt();
+    const auto mode = e.sleepPolicy.section("HibernateMode=", 1).section('\n', 0, 0);
+    const bool enabled = configured && !uuid.isEmpty();
+    QString error = e.sleepError;
+    if (configured || !e.sleepInit.isNull() || !e.sleepPolicy.isNull()) {
+        if (minutes < 0 || minutes > 1440 || (!mode.isEmpty() && !QRegularExpression("^(platform|shutdown|reboot|suspend)$").match(mode).hasMatch())
+            || (!enabled && (!path.isEmpty() || minutes || !mode.isEmpty() || pages))
+            || (enabled && (path.isEmpty() || !QRegularExpression("^[A-Za-z0-9-]+$").match(uuid).hasMatch()))
+            || g != bootConfig(path, uuid, pages) || e.sleepInit != initConfig(uuid)
+            || e.sleepPolicy != sleepConfig(enabled, minutes, mode))
+            error = i18n("The managed boot or sleep files have changed. Check them before applying settings.");
+    }
+    const auto states = e.states.text.simplified().split(' ');
+    const bool known = e.states.error.isEmpty() && !e.states.text.isEmpty();
+    const bool disk = known && states.contains("disk");
+    const bool suspend = known && states.contains("mem");
+    const bool locked = e.lockdown.error.isEmpty() && (e.lockdown.text.contains("[integrity]") || e.lockdown.text.contains("[confidentiality]"));
+    QString reason;
+    if (!known)
+        reason = i18n("Could not check whether the kernel offers hibernation.");
+    else if (!disk && locked)
+        reason = e.secureBoot == 1
+            ? i18n("Secure Boot is on. Kernel lockdown blocks hibernation because the kernel cannot verify the saved memory image. Adding more swap will not help.")
+            : i18n("Kernel lockdown blocks hibernation because the kernel cannot verify the saved memory image. Adding more swap will not help.");
+    else if (!disk)
+        reason = i18n("The kernel does not offer hibernation.");
+    const auto args = liveArguments(e);
+    const bool pending = configured && (enabled
+        ? args.size() != (pages ? 2 : 1) || !args.contains("resume=UUID=" + uuid)
+            || (pages && !args.contains("resume_offset=" + QString::number(pages)))
+        : args != QStringList{"noresume"});
+    return {{"supported", disk}, {"suspend", suspend}, {"locked", locked}, {"reason", reason},
+            {"enabled", enabled}, {"path", path}, {"uuid", uuid}, {"offset", QString::number(pages)},
+            {"modeAvailable", mode.isEmpty() || e.sleepModes.contains(mode)},
+            {"minutes", minutes}, {"mode", mode}, {"modes", e.sleepModes}, {"error", error}, {"pending", pending}};
+}
+}

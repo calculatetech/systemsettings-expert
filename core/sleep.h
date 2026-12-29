@@ -1,0 +1,16 @@
+// SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
+// SPDX-License-Identifier: LGPL-2.1-or-later
+
+#pragma once
+#include "snapshot.h"
+
+namespace Sleep {
+inline const QString grub = "/etc/default/grub.d/99-plasma-resume.cfg";
+inline const QString init = "/etc/initramfs-tools/conf.d/zz-plasma-resume";
+inline const QString policy = "/etc/systemd/sleep.conf.d/90-plasma.conf";
+QString bootConfig(const QString &path, const QString &uuid, quint64 pages);
+QString initConfig(const QString &uuid);
+QString sleepConfig(bool enabled, int minutes, const QString &mode);
+QStringList liveArguments(const Evidence &e);
+QVariantMap settings(const Evidence &e);
+}

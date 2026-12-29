@@ -10,11 +10,10 @@ No task is active.
 
 ## Planned next
 
-- ⏭ **PSE-003 · 0.3 · Resize swap and repair resume.** Resize managed ext4 and Btrfs swap files, update resume settings together and offer sleep policies. Verify a real resume in a disposable guest.
+- ⏭ **PSE-004 · 0.4 · Manage LUKS2 credentials.** Add, verify, change and remove passphrases. Preserve an independent recovery path. Keep LUKS1 read-only.
 
 ## Planned later
 
-- ◻ **PSE-004 · 0.4 · Manage LUKS2 credentials.** Add, verify, change and remove passphrases. Preserve an independent recovery path. Keep LUKS1 read-only.
 - ◻ **PSE-005 · 0.5 · Recover and unlock secondary disks.** Provide recovery keys, header backups and restore, protected keyfiles and automatic mounts. Test a missing drive at boot.
 - ◻ **PSE-006 · 0.6 · Inspect trusted boot.** Show TPM diagnostics, platform configuration registers (PCRs) and measured boot evidence. Distinguish missing hardware from denied access.
 - ◻ **PSE-007 · 0.7 · Unlock secondary volumes with a TPM.** Support an optional PIN. Verify recovery after a policy change.
@@ -32,7 +31,8 @@ No task is declined.
 
 ## Completed
 
-- ✅ **PSE-002 · 0.2 · Set up swap.** Virtual Memory shows available methods and reuses eligible swap or suggests an editable size for a new ext4 or Btrfs file. Advanced controls activation, startup, priorities and zswap. [Test in a disposable guest](testing.md#test-the-02-controls).
+- ✅ **PSE-003 · 0.3 · Resize swap and repair resume.** Header switches unlock the settings. Resizing managed swap updates resume settings. Hibernation offers sleep policies and explains Secure Boot and kernel lockdown. [Guest tests](testing.md#test-resizing-and-hibernation) verified resume on ext4 and Btrfs.
+- ✅ **PSE-002 · 0.2 · Set up swap.** Virtual Memory shows available methods and reuses eligible swap or suggests an editable size for a new ext4 or Btrfs file. Advanced controls activation, startup, priorities and zswap. [Test in a disposable guest](testing.md#test-the-swap-controls).
 - ✅ **PSE-001 · 0.1 · Read-only discovery.** Four searchable pages share a C++ inventory. Fixture tests show the same ext4 file on both pages, preview a stale offset correction and explain why active zram cannot hold a resume image. [Build and test](testing.md) without privileged writes.
 
 ## Rules for all four pages

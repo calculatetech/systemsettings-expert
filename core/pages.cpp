@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Michael Beutler <mikebeutler84@gmail.com>
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
-#include "snapshot.h"
+#include "sleep.h"
 
 #include <KLocalizedString>
 #include <QLocale>
@@ -393,7 +393,7 @@ Section resumeStatus(Snapshot &s)
 {
     const auto &e = s.evidence;
     Section status{i18n("Resume target"), "system-suspend-hibernate"};
-    const auto arguments = resumeArguments(words(e.commandLine.text, Syntax::Kernel));
+    const auto arguments = Sleep::liveArguments(e);
     const auto shown = visibleArguments(e.commandLine.text, arguments, s);
     const auto cmd = values(arguments, "resume");
     const auto offsets = values(arguments, "resume_offset");
@@ -470,7 +470,15 @@ Section resumeStatus(Snapshot &s)
         if (words(grubOptions, Syntax::Assignment).contains("--"))
             break;
         bool uncertain = false;
-        const auto assignment = lastAssignment(e.grub.text, key, uncertain);
+        auto assignment = lastAssignment(e.grub.text, key, uncertain);
+        QString appended;
+        // Only expand our validated literal append. Parse the previous value with the same shell restrictions.
+        if (!e.sleepGrub.isEmpty() && assignment.startsWith("GRUB_CMDLINE_LINUX=")
+            && assignment == e.sleepGrub.section('\n', 1) && Sleep::settings(e)["error"].toString().isEmpty()
+            && e.grub.text.count(e.sleepGrub) == 1 && e.grub.text.count(assignment) == 1) {
+            appended = assignment.section(' ', 1).chopped(1);
+            assignment = lastAssignment(e.grub.text.left(e.grub.text.indexOf(e.sleepGrub)), key, uncertain);
+        }
         QString prefix;
         const auto parsed = words(assignment, Syntax::Assignment, &prefix);
         if (uncertain || (!assignment.isEmpty() && parsed.size() != 1)) {
@@ -481,7 +489,7 @@ Section resumeStatus(Snapshot &s)
             grubIssue = i18n("GRUB refers to another command line. Check the generated boot entry.");
             break;
         }
-        grubOptions += parsed.value(0).section('=', 1) + ' ';
+        grubOptions += parsed.value(0).section('=', 1) + ' ' + appended + ' ';
     }
     if (!grubIssue.isEmpty())
         status.add("/etc/default/grub", grubIssue);
@@ -553,7 +561,7 @@ Section resumeStatus(Snapshot &s)
     }
     auto &a = *(exact.isEmpty() ? candidates.first() : exact.first());
     status.add(i18n("Swap area"), a.path);
-    if (onZram(a, s) || onRamDisk(a, s) || (a.device && a.device->ephemeral)) {
+    if (s.volatileSwap(a)) {
         a.role = i18n("Blocked");
         status.add(a.role, i18n("This swap area cannot reliably retain a readable image across a restart."));
     } else if (!a.pages || !device || (exact.isEmpty() && unknownFile)
@@ -606,6 +614,10 @@ void swapPages(Pages &pages, Snapshot &s)
     issues(hib, gaps);
 
     Section sleep{i18n("Hibernation support"), "preferences-system-power-management"};
+    sleep.add(i18n("Secure Boot"), e.secureBoot < 0 ? unknown() : e.secureBoot ? i18n("Enabled") : i18n("Disabled"));
+    const auto mode = e.lockdown.text.section('[', 1, 1).section(']', 0, 0);
+    sleep.add(i18n("Kernel lockdown"), !e.lockdown.error.isEmpty() ? e.lockdown.error
+        : mode == "none" ? i18n("Disabled") : mode == "integrity" || mode == "confidentiality" ? mode : unknown());
     sleep.add(i18n("Kernel sleep states"), reading(e.states));
     if (!e.states.text.isEmpty() && !e.states.text.split(' ').contains("disk"))
         sleep.add(i18n("Unsupported"), i18n("The kernel does not list disk sleep."));
@@ -617,7 +629,7 @@ void swapPages(Pages &pages, Snapshot &s)
     bool active = false, persistent = false;
     for (const auto &a : s.swaps) {
         active |= a.active;
-        persistent |= a.active && !onZram(a, s) && !onRamDisk(a, s) && !(a.device && a.device->ephemeral);
+        persistent |= a.active && !s.volatileSwap(a);
     }
     if (!active && s.activityKnown)
         vm << Section{i18n("No active swap"), "dialog-information"}.render();
@@ -735,6 +747,16 @@ QVariantList tpm(const Evidence &e)
     }
     return page;
 }
+}
+
+bool Snapshot::volatileSwap(const Swap &area) const
+{
+    return onZram(area, *this) || onRamDisk(area, *this) || (area.device && area.device->ephemeral);
+}
+
+QStringList Sleep::liveArguments(const Evidence &e)
+{
+    return resumeArguments(words(e.commandLine.text, Syntax::Kernel));
 }
 
 Pages makePages(Snapshot &s)

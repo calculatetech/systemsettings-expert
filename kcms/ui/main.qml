@@ -31,6 +31,23 @@ KCM.SimpleKCM {
             shortcut: StandardKey.Refresh
             enabled: !kcm.busy && !kcm.needsSave
             onTriggered: kcm.refresh()
+        },
+        Kirigami.Action {
+            id: enable
+            visible: kcm.editable
+            enabled: !kcm.busy && !!editor.item?.canToggle
+            text: kcm.sleepPage ? i18nd("plasma-system-extensions", "Enable hibernation")
+                : editor.item?.advanced ? i18nd("plasma-system-extensions", "Use this area now")
+                : i18nd("plasma-system-extensions", "Enable swap")
+            displayHint: Kirigami.DisplayHint.KeepVisible
+            onTriggered: editor.item.toggle(!editor.item.enabledNow)
+            displayComponent: Controls.Switch {
+                objectName: "enableSwap"
+                text: enable.text
+                checked: !!editor.item?.enabledNow
+                enabled: enable.enabled
+                onToggled: editor.item.toggle(checked)
+            }
         }
     ]
 
@@ -49,7 +66,7 @@ KCM.SimpleKCM {
             active: kcm.editable
             visible: active
             Layout.fillWidth: true
-            source: "SwapSettings.qml"
+            source: kcm.sleepPage ? "SleepSettings.qml" : "SwapSettings.qml"
         }
 
         Repeater {

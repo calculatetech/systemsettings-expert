@@ -8,9 +8,11 @@
 #include <KLocalizedString>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusReply>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #include <QFileInfo>
+#include <QStandardPaths>
 #include <QEventLoop>
 #include <QApplication>
 #include <QMessageBox>
@@ -21,6 +23,7 @@ class @plugin@ : public KQuickConfigModule
     Q_OBJECT
     Q_PROPERTY(QVariantList sections READ sections NOTIFY updated)
     Q_PROPERTY(bool editable READ editable CONSTANT)
+    Q_PROPERTY(bool sleepPage READ sleepPage CONSTANT)
 #ifdef SWAP_SETTINGS
     Q_PROPERTY(QVariantMap setup READ setup NOTIFY updated)
     Q_PROPERTY(QString result MEMBER result NOTIFY updated)
@@ -49,10 +52,16 @@ public:
     }
 
     QVariantList sections() const { return inventory.pages.value("@page@"); }
-    bool editable() const { return QStringLiteral("@page@") == "virtualmemory"; }
+    bool sleepPage() const { return QStringLiteral("@page@") == "hibernation"; }
+    bool editable() const { return sleepPage() || QStringLiteral("@page@") == "virtualmemory"; }
     bool busy() const { return applying || inventory.busy(); }
 #ifdef SWAP_SETTINGS
     QVariantMap setup() const { return inventory.setup; }
+    Q_INVOKABLE bool powerSettingsAvailable() const
+    {
+        return !QStandardPaths::findExecutable("systemsettings").isEmpty()
+            && KPluginMetaData::findPluginById("plasma/kcms/systemsettings", "kcm_powerdevilprofilesconfig").isValid();
+    }
     bool installed() const { return QFileInfo::exists("/usr/share/dbus-1/system-services/org.kde.PlasmaSwap.service"); }
     void load() override { Q_EMIT resetRequested(false); }
     void defaults() override { Q_EMIT resetRequested(true); }
@@ -62,11 +71,11 @@ public:
         result = i18nd("plasma-system-extensions", "Cannot confirm the change. Check the swap service and refresh.");
         Q_EMIT saveRequested();
         if (!result.isEmpty()) {
-            QMessageBox::warning(QApplication::activeWindow(), i18nd("plasma-system-extensions", "Virtual Memory"), result);
+            QMessageBox::warning(QApplication::activeWindow(), sleepPage() ? i18nd("plasma-system-extensions", "Hibernation") : i18nd("plasma-system-extensions", "Virtual Memory"), result);
             if (needsSave())
                 result.clear();
         } else
-            result = i18nd("plasma-system-extensions", "Swap settings applied.");
+            result = sleepPage() ? i18nd("plasma-system-extensions", "Hibernation settings applied.") : i18nd("plasma-system-extensions", "Swap settings applied.");
         Q_EMIT updated();
     }
     Q_SIGNAL void resetRequested(bool recommended);
@@ -75,10 +84,71 @@ public:
 
     Q_INVOKABLE void submit(const QString &stamp, int size, bool active, bool boot, int priority, int bootPriority, int compression)
     {
+        send("Apply", {stamp, size, active, boot, priority, bootPriority, compression});
+    }
+    Q_INVOKABLE void resizeSwap(const QString &stamp, int size)
+    {
+        if (QMessageBox::question(QApplication::activeWindow(), i18nd("plasma-system-extensions", "Replace swap file"),
+                i18nd("plasma-system-extensions", "Replace the selected swap file and briefly stop swap? Save your work first."),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) == QMessageBox::Yes)
+            send("Resize", {stamp, size});
+        else
+            result = i18nd("plasma-system-extensions", "Replacement cancelled. No settings changed.");
+    }
+    Q_INVOKABLE void configureSleep(const QString &stamp, const QString &target, int minutes, const QString &mode)
+    {
+        send("Hibernate", {stamp, target, minutes, mode});
+    }
+    Q_INVOKABLE QString review(const QString &stamp)
+    {
+        if (!sleepPage() || busy() || !installed())
+            return {};
+        auto call = QDBusMessage::createMethodCall("org.kde.PlasmaSwap", "/Swap", "org.kde.PlasmaSwap", "Review");
+        call << stamp;
+        applying = true;
+        Q_EMIT updated();
+        const QDBusReply<QString> reply = QDBusConnection::systemBus().call(call, QDBus::BlockWithGui, 120000);
+        applying = false;
+        Q_EMIT updated();
+        if (!reply.isValid()) {
+            QMessageBox::warning(QApplication::activeWindow(), i18nd("plasma-system-extensions", "Hibernation"), reply.error().message());
+            return {};
+        }
+        return reply.value();
+    }
+    Q_INVOKABLE void testSleep()
+    {
+        if (!sleepPage() || busy() || needsSave() || QMessageBox::warning(QApplication::activeWindow(),
+                i18nd("plasma-system-extensions", "Test hibernation"), i18nd("plasma-system-extensions", "Save your work. This will hibernate the computer now. A failed resume can lose unsaved data."),
+                QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+            return;
+        const auto policy = setup()["hibernation"].toMap();
+        QString stamp;
+        for (const auto &choice : setup()["choices"].toList()) {
+            const auto area = choice.toMap();
+            if (area["eligible"].toBool() && area["path"] == policy["path"] && area["uuid"] == policy["uuid"])
+                stamp = area["stamp"].toString();
+        }
+        if (stamp.isEmpty() || policy["pending"].toBool() || !policy["enabled"].toBool()
+            || review(stamp) != policy["offset"].toString()) {
+            result = i18nd("plasma-system-extensions", "Cannot verify the current resume target. Refresh and try again.");
+            Q_EMIT updated();
+            return;
+        }
+        auto call = QDBusMessage::createMethodCall("org.freedesktop.login1", "/org/freedesktop/login1",
+                                                   "org.freedesktop.login1.Manager", "Hibernate");
+        call << true;
+        const auto reply = QDBusConnection::systemBus().call(call, QDBus::BlockWithGui, 120000);
+        result = reply.type() == QDBusMessage::ErrorMessage ? reply.errorMessage()
+            : i18nd("plasma-system-extensions", "Hibernation requested. Check the boot ID and open applications after waking.");
+        Q_EMIT updated();
+    }
+    void send(const QString &method, const QVariantList &args)
+    {
         if (!needsSave() || busy() || !installed())
             return;
-        auto request = QDBusMessage::createMethodCall("org.kde.PlasmaSwap", "/Swap", "org.kde.PlasmaSwap", "Apply");
-        request << stamp << size << active << boot << priority << bootPriority << compression;
+        auto request = QDBusMessage::createMethodCall("org.kde.PlasmaSwap", "/Swap", "org.kde.PlasmaSwap", method);
+        request.setArguments(args);
         applying = true;
         result.clear();
         setNeedsSave(false);
