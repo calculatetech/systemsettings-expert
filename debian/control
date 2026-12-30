@@ -49,7 +49,7 @@ Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= 
  systemsettings | libkf6kcmutils-bin
 Recommends: plasma-system-extensions-service (= ${binary:Version})
 Description: manage disk encryption passphrases in Plasma
- Inspect volumes and mappings and manage LUKS1 and LUKS2 passphrases.
+ Manage LUKS passphrases, recovery keys, header backups and automatic mounts.
 
 Package: kcm-tpm
 Architecture: any
@@ -63,6 +63,6 @@ Package: plasma-system-extensions-service
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  dbus, polkitd, systemd, util-linux
-Suggests: btrfs-progs
+Suggests: btrfs-progs, systemd-cryptsetup
 Description: authorized storage changes for Plasma System Settings
  Check system state and apply swap, hibernation and LUKS changes through Polkit and D-Bus.

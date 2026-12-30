@@ -5,6 +5,7 @@
 #include <QByteArray>
 #include <cstring>
 #include <sys/socket.h>
+#include <sys/random.h>
 
 namespace Luks {
 // One local packet. No secrets are serialized in the D-Bus message.
@@ -13,6 +14,25 @@ struct Credentials {
     Credentials() = default;
     Credentials(const Credentials &) = delete;
     ~Credentials() { explicit_bzero(this, sizeof(*this)); }
+
+    bool generate()
+    {
+        unsigned char bytes[16]{};
+        const bool ok = getrandom(bytes, sizeof(bytes), 0) == sizeof(bytes);
+        if (ok) {
+            auto *out = replacement;
+            constexpr char digits[] = "0123456789abcdef";
+            for (size_t i = 0; i < sizeof(bytes); ++i) {
+                if (i && i % 2 == 0)
+                    *out++ = '-';
+                *out++ = digits[bytes[i] >> 4];
+                *out++ = digits[bytes[i] & 15];
+            }
+            *out = 0;
+        }
+        explicit_bzero(bytes, sizeof(bytes));
+        return ok;
+    }
 
     bool sendTo(int fd) const
     {

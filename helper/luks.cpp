@@ -4,11 +4,14 @@
 #include "luks.h"
 #include <KLocalizedString>
 #include <QCryptographicHash>
+#include <QDir>
 #include <QFile>
+#include <QRegularExpression>
 #include <QtEndian>
 #include <QSet>
 #include <algorithm>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <QTemporaryDir>
 #include <libcryptsetup.h>
@@ -213,6 +216,99 @@ QString stale()
 }
 }
 
+namespace {
+QString digest(const QString &path)
+{
+    QFile file(path);
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    if (!file.open(QIODevice::ReadOnly) || !hash.addData(&file))
+        return {};
+    return QString::fromLatin1(hash.result().toHex());
+}
+
+QStringList archives(const QString &directory, const QString &uuid)
+{
+    QStringList list;
+    const auto prefix = "pse-header-" + uuid + "-";
+    for (const auto &entry : QDir(directory).entryInfoList({prefix + "*"}, QDir::Files | QDir::NoSymLinks, QDir::Time)) {
+        const auto id = entry.fileName().mid(prefix.size());
+        if (entry.ownerId() == geteuid() && !(entry.permissions() & (QFile::ReadGroup | QFile::WriteGroup | QFile::ReadOther | QFile::WriteOther))
+            && QRegularExpression("^[0-9a-f]{64}$").match(id).hasMatch())
+            list << id;
+    }
+    return list;
+}
+
+QString headerAction(const Luks::Volume &v, const QString &directory, const QString &stamp, bool restore,
+                     int slot, const Luks::Credentials &keys, const std::function<bool()> &stillCurrent, bool &repaired)
+{
+    QTemporaryDir work(directory + "/pse-luks-XXXXXX");
+    Header disk{repaired};
+    const auto before = work.filePath("header");
+    if (!work.isValid() || !QRegularExpression("^[a-fA-F0-9-]{36}$").match(v.uuid).hasMatch()
+        || !disk.load(v) || stamp.isEmpty() || disk.backup(v, before) != stamp || !stillCurrent())
+        return stale();
+    const auto prefix = directory + "/pse-header-" + v.uuid + "-";
+    if (!restore) {
+        if (!disk.usable.contains(QString::number(slot)) || disk.check(slot, keys.current) != slot)
+            return i18n("Could not verify the passphrase for slot %1.", slot);
+        const auto id = digest(before);
+        const auto destination = prefix + id;
+        if (id.isEmpty() || !QFile::setPermissions(before, QFile::ReadOwner | QFile::WriteOwner)
+            || !syncPath(before) || !stillCurrent()
+            || (!archives(directory, v.uuid).contains(id) && !QFile::rename(before, destination))
+            || !syncPath(directory) || digest(destination) != id
+            || utimensat(AT_FDCWD, QFile::encodeName(destination), nullptr, AT_SYMLINK_NOFOLLOW) || !syncPath(destination))
+            return i18n("Could not save and verify the protected header backup.");
+        return i18n("Header backup verified at %1. Keep it private. A previous passphrase can still unlock this copy.", destination);
+    }
+    const auto id = QString::fromLatin1(keys.replacement);
+    if (!v.offline || v.pinned || v.boot != false || !archives(directory, v.uuid).contains(id))
+        return i18n("Restore requires a closed secondary volume and a matching local backup.");
+    const auto source = prefix + id;
+    const auto copy = work.filePath("restore");
+    if (!QFile::copy(source, copy) || digest(copy) != id)
+        return i18n("The backup has changed. No header was restored.");
+    bool copyRepaired = false;
+    Header saved{copyRepaired};
+    auto backup = v;
+    backup.path = copy;
+    if (!saved.load(backup) || copyRepaired || saved.type != disk.type
+        || crypt_get_data_offset(saved.cd) != crypt_get_data_offset(disk.cd)
+        || crypt_get_sector_size(saved.cd) != crypt_get_sector_size(disk.cd)
+        || qstrcmp(crypt_get_cipher(saved.cd), crypt_get_cipher(disk.cd))
+        || qstrcmp(crypt_get_cipher_mode(saved.cd), crypt_get_cipher_mode(disk.cd)))
+        return i18n("The header backup does not match this volume.");
+    // A UUID alone cannot distinguish a reformatted disk from the original.
+    char key[512]{};
+    int verified = -1;
+    for (const auto &number : saved.usable) {
+        size_t bytes = sizeof(key);
+        const int slot = number.toInt();
+        if (crypt_volume_key_get(saved.cd, slot, key, &bytes, keys.current, strlen(keys.current)) == slot
+            && crypt_volume_key_verify(disk.cd, key, bytes) == 0) {
+            verified = slot;
+            break;
+        }
+    }
+    explicit_bzero(key, sizeof(key));
+    if (verified < 0)
+        return i18n("The backup passphrase or volume key does not match.");
+    Header fresh{repaired};
+    QFile journal(work.filePath("operation"));
+    if (!journal.open(QIODevice::WriteOnly | QIODevice::NewOnly) || journal.write("restore") != 7
+        || !journal.flush() || fsync(journal.handle()) || !syncPath(before) || !syncPath(work.path()) || !syncPath(directory)
+        || !stillCurrent() || !fresh.load(v) || fresh.backup(v, work.filePath("check")) != stamp)
+        return stale();
+    work.setAutoRemove(false);
+    Header after{repaired};
+    if (crypt_header_restore(fresh.cd, nullptr, QFile::encodeName(copy).constData()) < 0 || !after.load(v)
+        || after.check(verified, keys.current) != verified || after.usable != saved.usable || after.reserved != saved.reserved)
+        return i18n("Could not confirm the restore. Keep the disk closed. The previous header is in %1.", work.path());
+    return i18n("Header restored and passphrase verified. The previous header is in %1. Protect this copy.", work.path());
+}
+}
+
 QVariantMap Luks::inspect(const Volume &v, const QString &directory)
 {
     QTemporaryDir work(directory + "/pse-luks-XXXXXX");
@@ -224,7 +320,7 @@ QVariantMap Luks::inspect(const Volume &v, const QString &directory)
     const auto notice = repaired ? repairNotice() : QString();
     if (stamp.isEmpty())
         return repaired ? QVariantMap{{"notice", notice}} : QVariantMap{};
-    return {{"notice", notice}, {"stamp", stamp}, {"version", header.type}, {"available", header.free}, {"usable", header.usable},
+    return {{"backups", archives(directory, v.uuid)}, {"offline", v.offline}, {"notice", notice}, {"stamp", stamp}, {"version", header.type}, {"available", header.free}, {"usable", header.usable},
             {"bootKnown", v.boot.has_value()}, {"boot", v.boot.value_or(false)}, {"recovery", header.recovery},
             {"reserved", header.reserved}, {"pinned", v.pinned},
             {"cipher", QString::fromLatin1(crypt_get_cipher(header.cd)) + "-" + QString::fromLatin1(crypt_get_cipher_mode(header.cd))},
@@ -233,15 +329,15 @@ QVariantMap Luks::inspect(const Volume &v, const QString &directory)
 
 static QString applyCredential(const Luks::Volume &v, const QString &directory, const QString &stamp, const QString &action,
                                int slot, int recovery, const Luks::Credentials &keys, const std::function<bool()> &stillCurrent,
-                               bool &repaired)
+                               bool &repaired, bool &success)
 {
     const bool retire = action == "change" || action == "remove";
     const bool add = action == "change" || action == "add";
     Header old{repaired};
     QTemporaryDir work(directory + "/pse-luks-XXXXXX");
     if (!work.isValid() || !old.load(v) || stamp.isEmpty() || old.backup(v, work.filePath("header")) != stamp
-        || !old.usable.contains(QString::number(slot)) || (!retire && !add && action != "verify")
-        || !*keys.current || retire != bool(*keys.recovery) || add != bool(*keys.replacement)
+        || (action != "keyfile" && (!old.usable.contains(QString::number(slot)) || (!retire && !add && action != "verify")))
+        || (action != "keyfile" && !*keys.current) || retire != bool(*keys.recovery) || add != bool(*keys.replacement)
         || (!retire && recovery != -1))
         return stale();
     if (retire && (v.pinned || slot == recovery || !old.usable.contains(QString::number(recovery))))
@@ -253,10 +349,16 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
         return i18n("For GRUB, use up to 254 printable ASCII characters for the new and recovery passphrases.");
     if (strpbrk(keys.recovery, "\r\n") || strpbrk(keys.replacement, "\r\n"))
         return i18n("Use a single line for each new and recovery passphrase.");
-    if (old.check(slot, keys.current) != slot)
+    if (action == "keyfile") {
+        slot = crypt_activate_by_passphrase(old.cd, nullptr, CRYPT_ANY_SLOT, keys.current, Luks::startupKeySize, 0);
+        if (slot < 0)
+            return i18n("The startup key could not unlock this drive.");
+    } else if (old.check(slot, keys.current) != slot)
         return i18n("Could not verify the passphrase for slot %1.", slot);
-    if (action == "verify")
+    if (action == "verify" || action == "keyfile") {
+        success = true;
         return i18n("Passphrase verified for slot %1.", slot);
+    }
     if (retire && (!strcmp(keys.current, keys.recovery) || old.check(recovery, keys.recovery) != recovery))
         return i18n("The recovery passphrase must unlock a different slot and differ from the current passphrase.");
     if (add && old.free.isEmpty())
@@ -331,6 +433,7 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
     }
     if (!stillCurrent())
         return uncertain();
+    success = true;
     QString result = add ? i18n("New passphrase verified in slot %1.", next) : i18n("Removed slot %1. Recovery passphrase verified.", slot);
     if (!remaining.isEmpty())
         result += "\n" + i18n("The old passphrase still unlocks this volume using these slots — %1.", remaining.join(", "));
@@ -340,9 +443,14 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
 }
 
 QString Luks::apply(const Volume &v, const QString &directory, const QString &stamp, const QString &action,
-                    int slot, int recovery, const Credentials &keys, const std::function<bool()> &stillCurrent)
+                    int slot, int recovery, const Credentials &keys, const std::function<bool()> &stillCurrent, bool *success)
 {
+    bool ok = false;
     bool repaired = false;
-    const auto result = applyCredential(v, directory, stamp, action, slot, recovery, keys, stillCurrent, repaired);
+    const auto result = action == "backup" || action == "restore"
+        ? headerAction(v, directory, stamp, action == "restore", slot, keys, stillCurrent, repaired)
+        : applyCredential(v, directory, stamp, action, slot, recovery, keys, stillCurrent, repaired, ok);
+    if (success)
+        *success = ok;
     return repaired ? repairNotice() + "\n" + result : result;
 }

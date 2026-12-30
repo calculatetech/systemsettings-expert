@@ -107,4 +107,40 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.kde.plasmaswap.luks.backup">
+    <description>Allow the user to back up a LUKS header</description>
+    <message>Authentication is required to back up a LUKS header</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.restore">
+    <description>Allow the user to restore a LUKS header</description>
+    <message>Authentication is required to restore a LUKS header</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.start">
+    <description>Allow the user to enable automatic unlock and mounting</description>
+    <message>Authentication is required to enable automatic unlock and mounting</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.stop">
+    <description>Allow the user to disable automatic unlock and mounting</description>
+    <message>Authentication is required to disable automatic unlock and mounting</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

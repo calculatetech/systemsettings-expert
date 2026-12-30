@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(plasma-system-extensions VERSION 0.4.0 LANGUAGES CXX)
+project(plasma-system-extensions VERSION 0.5.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -12,7 +12,7 @@ list(APPEND CMAKE_MODULE_PATH ${ECM_MODULE_PATH})
 include(KDEInstallDirs)
 include(KDECMakeSettings)
 include(CTest)
-find_package(Qt6 6.6 REQUIRED COMPONENTS Concurrent DBus Quick Widgets)
+find_package(Qt6 6.6 REQUIRED COMPONENTS Concurrent DBus Quick Widgets PrintSupport)
 find_package(KF6 REQUIRED COMPONENTS CoreAddons I18n KCMUtils Kirigami)
 
 add_library(psecore SHARED core/probe.cpp core/inventory.cpp core/pages.cpp core/setup.cpp core/sleep.cpp)
@@ -35,7 +35,7 @@ if(BUILD_TESTING)
 endif()
 ki18n_install(po)
 
-add_executable(pse-swap helper/main.cpp)
+add_executable(pse-swap helper/main.cpp helper/startup.cpp)
 target_compile_definitions(pse-swap PRIVATE TRANSLATION_DOMAIN="plasma-system-extensions")
 target_link_libraries(pse-swap PRIVATE psecredentials psecore Qt6::DBus KF6::I18n)
 install(TARGETS pse-swap DESTINATION ${KDE_INSTALL_LIBEXECDIR})

@@ -55,13 +55,26 @@ class InventoryTest : public QObject
     KQuickConfigModule *vm, *hib, *disk, *tpm;
     QStringList memory, sleep, volumes, hardware;
 
-    void refresh()
+    QList<QQuickItem *> cards(QQuickItem *item)
+    {
+        QList<QQuickItem *> found;
+        if (item->objectName() == "encryptedVolume")
+            found << item;
+        for (auto child : item->childItems())
+            found << cards(child);
+        return found;
+    }
+
+    void refresh(bool expand = true)
     {
         QSignalSpy changed(&Inventory::instance(), &Inventory::changed);
         QVERIFY(QMetaObject::invokeMethod(hib, "refresh"));
         QTRY_VERIFY_WITH_TIMEOUT(changed.count() >= 2 && !Inventory::instance().busy(), 5000);
         memory = labels(vm->mainUi());
         sleep = labels(hib->mainUi());
+        if (expand)
+            for (auto *card : cards(disk->mainUi()))
+                card->setProperty("expanded", true);
         volumes = labels(disk->mainUi());
         hardware = labels(tpm->mainUi());
         QVERIFY2(memory.contains("Memory overview"), qPrintable(memory.join('|')));
@@ -1929,12 +1942,43 @@ private Q_SLOTS:
         QCOMPARE(hiddenActivity(), "Inactive");
     }
 
+    void disclosure()
+    {
+        auto &e = source.data;
+        e.blocks.text.replace(R"("uuid":"lv-id")", R"("uuid":"lv-id","mountpoints":["/data","/data","/home"],"label":"Archive")");
+        e.blocks.text.replace(R"("blockdevices": [)", R"("blockdevices": [
+            {"name":"/dev/mapper/standalone","maj:min":"253:9","type":"crypt","fstype":"ext4","mountpoints":["/extra"]},)");
+        refresh(false);
+        const auto list = cards(disk->mainUi());
+        QCOMPARE(list.size(), 2);
+        QVERIFY(volumes.contains("/dev/vda3") && volumes.contains("Archive") && volumes.contains("/data, /home"));
+        QVERIFY(volumes.contains("Manage encryption…") && volumes.contains("/extra"));
+        QVERIFY(!volumes.contains("Identifier") && !volumes.contains("Backed by"));
+        for (auto *item : list) {
+            item->setProperty("expanded", true);
+            QVERIFY(labels(item).contains("Identifier"));
+            QCOMPARE(labels(disk->mainUi()).count("Hide details"), 1);
+            QCOMPARE(labels(disk->mainUi()).count("Manage encryption…"), 1);
+            item->setProperty("expanded", false);
+            QVERIFY(!labels(item).contains("Identifier"));
+        }
+        e.blocks.text.replace("root-id", "luks-id");
+        refresh(false);
+        QVERIFY(volumes.contains("Cannot identify a unique device. Check the UUID and refresh."));
+        QVERIFY(!volumes.contains("Manage encryption…") && !volumes.contains("Identifier"));
+        for (auto *item : cards(disk->mainUi()))
+            item->setProperty("expanded", true);
+        const auto expanded = labels(disk->mainUi());
+        QVERIFY(expanded.contains("Identifier") && !expanded.contains("Manage encryption…"));
+        QVERIFY(expanded.contains("Cannot identify a unique device. Check the UUID and refresh."));
+    }
+
     void devices()
     {
         source.data.tpms << Tpm{"/dev/tpmrm0", {"2", {}}, "Device permissions allow access"};
         refresh();
         QVERIFY(!volumes.contains("UUID=root-id"));
-        QVERIFY(volumes.contains("Manage passphrases…"));
+        QVERIFY(volumes.contains("Manage encryption…"));
         Snapshot diskState;
         scan(diskState, source);
         const auto *volume = diskState.resolve("UUID=luks-id");
@@ -1991,11 +2035,11 @@ private Q_SLOTS:
         const auto original = source.data.blocks.text;
         source.data.blocks.text.replace("root-id", "luks-id");
         refresh();
-        QVERIFY(!volumes.contains("Manage passphrases…"));
+        QVERIFY(!volumes.contains("Manage encryption…"));
         QVERIFY(volumes.contains("Cannot identify a unique device. Check the UUID and refresh."));
         source.data.blocks.text = original;
         refresh();
-        QVERIFY(volumes.contains("Manage passphrases…"));
+        QVERIFY(volumes.contains("Manage encryption…"));
         QVERIFY(!volumes.contains("Cannot identify a unique device. Check the UUID and refresh."));
         QVERIFY(!volumes.contains("/") && volumes.contains("UUID=luks-id") && volumes.contains("UUID=lv-id"));
         QVERIFY(!volumes.contains("/dev/vda1"));

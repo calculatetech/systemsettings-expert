@@ -32,6 +32,96 @@ private Q_SLOTS:
         close(pair[1]);
     }
 
+    void headers_data()
+    {
+        QTest::addColumn<QString>("type");
+        QTest::newRow("one") << QString("luks1");
+        QTest::newRow("two") << QString("luks2");
+    }
+
+    void headers()
+    {
+        QFETCH(QString, type);
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        Luks::Volume v{dir.filePath("disk"), "d04a3bf1-9a39-42d7-9814-4c0404479402", {}};
+        QFile image(v.path);
+        QVERIFY(image.open(QIODevice::WriteOnly) && image.resize(64 * 1024 * 1024));
+        image.close();
+        auto format = [&] {
+            QProcess proc;
+            proc.start("/usr/sbin/cryptsetup", {"luksFormat", "--type", type, "--uuid", v.uuid,
+                       "--batch-mode", "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000", "--key-file", "-", v.path});
+            proc.write("one");
+            proc.closeWriteChannel();
+            QVERIFY(proc.waitForFinished() && proc.exitCode() == 0);
+        };
+        format();
+        if (type == "luks2") {
+            crypt_device *cd = nullptr;
+            QCOMPARE(crypt_init(&cd, QFile::encodeName(v.path).constData()), 0);
+            QCOMPARE(crypt_load(cd, CRYPT_LUKS2, nullptr), 0);
+            crypt_pbkdf_type fast{"pbkdf2", "sha256", 0, 1000, 0, 0, CRYPT_PBKDF_NO_BENCHMARK};
+            QCOMPARE(crypt_set_pbkdf_type(cd, &fast), 0);
+            QCOMPARE(crypt_keyslot_add_by_passphrase(cd, 1, "one", 3, "one", 3), 1);
+            QCOMPARE(crypt_keyslot_set_priority(cd, 1, CRYPT_SLOT_PRIORITY_PREFER), 0);
+            QCOMPARE(crypt_token_json_set(cd, 0, R"({"type":"pse-test","keyslots":["1"]})"), 0);
+            crypt_free(cd);
+        }
+        Luks::Credentials keys;
+        strcpy(keys.current, "one");
+        auto info = [&] { return Luks::inspect(v, dir.path()); };
+        auto run = [&](QString action, bool fresh = true) {
+            return Luks::apply(v, dir.path(), info()["stamp"].toString(), action, 0, -1, keys, [=] { return fresh; });
+        };
+        QVERIFY(run("backup").contains("verified"));
+        const auto list = info()["backups"].toStringList();
+        QCOMPARE(list.size(), 1);
+        QFile backup(dir.filePath("pse-header-" + v.uuid + "-" + list.first()));
+        QVERIFY(!(backup.permissions() & (QFile::ReadGroup | QFile::ReadOther)));
+        QVERIFY(keys.generate());
+        QCOMPARE(strlen(keys.replacement), 39u);
+        QVERIFY(run("add").contains("verified"));
+        Luks::Credentials later;
+        strcpy(later.current, keys.replacement);
+        auto check = [&](const char *pass, int expected) {
+            QProcess proc;
+            proc.start("/usr/sbin/cryptsetup", {"open", "--test-passphrase", "--key-file", "-", v.path});
+            proc.write(pass);
+            proc.closeWriteChannel();
+            QVERIFY(proc.waitForFinished() && proc.exitStatus() == QProcess::NormalExit);
+            QCOMPARE(proc.exitCode(), expected);
+        };
+        check(keys.current, 0);
+        check(later.current, 0);
+        QVERIFY(run("backup").contains("verified"));
+        QCOMPARE(info()["backups"].toStringList().size(), 2);
+        QVERIFY(info()["backups"].toStringList().first() != list.first());
+        memset(keys.replacement, 0, sizeof(keys.replacement));
+        strcpy(keys.replacement, qPrintable(list.first()));
+        QVERIFY(run("restore").contains("closed"));
+        v.offline = true;
+        QVERIFY(run("restore", false).contains("changed"));
+        strcpy(keys.current, "two");
+        auto result = run("restore");
+        QVERIFY2(result.contains("does not match"), qPrintable(result));
+        QCOMPARE(info()["usable"].toStringList().size(), 2);
+        strcpy(keys.current, "one");
+        result = run("restore");
+        QVERIFY2(result.contains("restored and"), qPrintable(result));
+        QCOMPARE(info()["usable"].toStringList(), QStringList{"0"});
+        check(keys.current, 0);
+        check(later.current, 2);
+        QVERIFY(run("backup").contains("verified"));
+        QCOMPARE(info()["backups"].toStringList().size(), 2);
+        QCOMPARE(info()["backups"].toStringList().first(), list.first());
+        format();
+        QVERIFY(run("restore").contains("volume key"));
+        QVERIFY(backup.open(QIODevice::WriteOnly));
+        backup.close();
+        QVERIFY(run("restore").contains("backup has changed"));
+    }
+
     void automaticRepair_data()
     {
         QTest::addColumn<int>("size");

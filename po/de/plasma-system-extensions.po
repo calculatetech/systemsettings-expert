@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 msgid ""
 msgstr ""
-"Project-Id-Version: plasma-system-extensions 0.4.0\n"
+"Project-Id-Version: plasma-system-extensions 0.5.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-29 03:23-0500\n"
+"POT-Creation-Date: 2026-12-30 01:05-0500\n"
 "PO-Revision-Date: 2026-12-28 18:00+0000\n"
 "Last-Translator: Plasma System Extensions contributors\n"
 "Language-Team: German\n"
@@ -946,9 +946,6 @@ msgstr "Keine Bestätigung vom Dienst. Prüfen Sie die Plätze vor einem erneute
 msgid "Could not confirm the volume and its header. Refresh and check the device and UUID."
 msgstr "Der Datenträger und sein LUKS-Header konnten nicht bestätigt werden. Aktualisieren Sie die Ansicht und prüfen Sie Gerät und UUID."
 
-msgid "Manage Passphrases"
-msgstr "Passwörter verwalten"
-
 msgid "Volume"
 msgstr "Datenträger"
 
@@ -1027,9 +1024,6 @@ msgstr "Das neue Passwort wird zuerst auf Platz %1 geprüft."
 msgid "Cannot send the passphrases. No changes were made."
 msgstr "Passwörter können nicht gesendet werden. Es wurde nichts geändert."
 
-msgid "Manage passphrases…"
-msgstr "Passwörter verwalten…"
-
 msgid "Passphrases"
 msgstr "Passwörter"
 
@@ -1098,3 +1092,201 @@ msgstr "Autorisierung verweigert. Die bisherigen Ergebnisse werden weiterhin ang
 
 msgid "Cannot check as administrator. Make sure plasma-system-extensions-service is installed and up to date."
 msgstr "Prüfung mit Administratorrechten fehlgeschlagen. Stellen Sie sicher, dass plasma-system-extensions-service installiert und aktuell ist."
+
+msgid "Label"
+msgstr "Bezeichnung"
+
+msgid "Size"
+msgstr "Größe"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Unlocked"
+msgstr "Entsperrt"
+
+msgid "Locked"
+msgstr "Gesperrt"
+
+msgid "Mount points"
+msgstr "Einhängepunkte"
+
+msgid "Not mounted"
+msgstr "Nicht eingehängt"
+
+msgid "Could not save and verify the protected header backup."
+msgstr "Die geschützte Header-Sicherung konnte nicht gespeichert und geprüft werden."
+
+msgid "Header backup verified at %1. Keep it private. A previous passphrase can still unlock this copy."
+msgstr "Header-Sicherung unter %1 geprüft. Schützen Sie die Kopie. Eine frühere Passphrase kann sie weiterhin entsperren."
+
+msgid "Restore requires a closed secondary volume and a matching local backup."
+msgstr "Zur Wiederherstellung benötigen Sie einen geschlossenen zusätzlichen Datenträger und eine passende lokale Sicherung."
+
+msgid "The backup has changed. No header was restored."
+msgstr "Die Sicherung hat sich geändert. Der Header wurde nicht wiederhergestellt."
+
+msgid "The header backup does not match this volume."
+msgstr "Die Header-Sicherung passt nicht zu diesem Datenträger."
+
+msgid "The backup passphrase or volume key does not match."
+msgstr "Die Passphrase der Sicherung oder der Datenträgerschlüssel stimmt nicht überein."
+
+msgid "Could not confirm the restore. Keep the disk closed. The previous header is in %1."
+msgstr "Die Wiederherstellung konnte nicht bestätigt werden. Lassen Sie den Datenträger geschlossen. Der vorherige Header liegt in %1."
+
+msgid "Header restored and passphrase verified. The previous header is in %1. Protect this copy."
+msgstr "Header wiederhergestellt und Passphrase geprüft. Der vorherige Header liegt in %1. Schützen Sie diese Kopie."
+
+msgid "Startup settings changed. Refresh and check the volume."
+msgstr "Die Starteinstellungen haben sich geändert. Aktualisieren Sie die Ansicht und prüfen Sie den Datenträger."
+
+msgid "Check the existing crypttab and fstab entries. Only matching optional startup settings can be changed here."
+msgstr "Prüfen Sie die vorhandenen Einträge in crypttab und fstab. Hier können Sie nur passende optionale Starteinstellungen ändern."
+
+msgid "Unlock the disk first to set up automatic mounting."
+msgstr "Entsperren Sie zuerst den Datenträger, um das automatische Einhängen einzurichten."
+
+msgid "Configured to mount at %1. Unlock the disk to edit startup."
+msgstr "Einhängen unter %1 eingerichtet. Entsperren Sie den Datenträger, um die Starteinstellungen zu ändern."
+
+msgid "Automatic mounting is off. Unlock the disk to edit startup."
+msgstr "Automatisches Einhängen ist ausgeschaltet. Entsperren Sie den Datenträger, um die Starteinstellungen zu ändern."
+
+msgid "A protected key needs an encrypted ext4 system volume with /etc on it."
+msgstr "Ein geschützter Schlüssel benötigt ein verschlüsseltes ext4-Systemlaufwerk mit /etc."
+
+msgid "Check the startup files, mapping name, mount folder and key permissions before making changes."
+msgstr "Prüfen Sie vor Änderungen die Startdateien, den Zuordnungsnamen, den Einhängepunkt und die Schlüsselberechtigungen."
+
+msgid "Configured to mount at %1. Disabling startup leaves the key and current mounts in place."
+msgstr "Einhängen unter %1 eingerichtet. Beim Ausschalten bleiben der Schlüssel und die aktuellen Einhängepunkte erhalten."
+
+msgid "Off. Enable to unlock with %1 and mount at %2 from the next boot. Startup continues if the drive is missing."
+msgstr "Aus. Aktivieren Sie diese Einstellung, um ab dem nächsten Start mit %1 zu entsperren und unter %2 einzuhängen. Der Start wird auch ohne das Laufwerk fortgesetzt."
+
+msgid "This adds a key to the disk. Anyone who can read the key can unlock it."
+msgstr "Ein Schlüssel wird hinzugefügt. Wer ihn lesen kann, kann den Datenträger entsperren."
+
+msgid "Could not stage startup settings. Refresh and try again."
+msgstr "Die Starteinstellungen konnten nicht vorbereitet werden. Aktualisieren Sie die Ansicht und versuchen Sie es erneut."
+
+msgid "Check /etc/crypttab, /etc/fstab and %1 before restarting. The original settings are in %2."
+msgstr "Prüfen Sie vor dem Neustart /etc/crypttab, /etc/fstab und %1. Die ursprünglichen Einstellungen liegen in %2."
+
+msgid "Startup settings saved for the next boot. Current mounts are unchanged. Previous settings are in %1."
+msgstr "Starteinstellungen für den nächsten Start gespeichert. Aktuelle Einhängepunkte bleiben unverändert. Die bisherigen Einstellungen liegen in %1."
+
+msgid "Recovery key"
+msgstr "Wiederherstellungsschlüssel"
+
+msgid "Could not generate a recovery key."
+msgstr "Der Wiederherstellungsschlüssel konnte nicht erzeugt werden."
+
+msgid "Keep a private copy away from this disk. The key will only work after the service confirms enrollment."
+msgstr "Bewahren Sie eine private Kopie getrennt von diesem Datenträger auf. Der Schlüssel funktioniert erst, wenn der Dienst das Hinzufügen bestätigt hat."
+
+msgid "Show key"
+msgstr "Schlüssel anzeigen"
+
+msgid "Export…"
+msgstr "Exportieren…"
+
+msgid "Print…"
+msgstr "Drucken…"
+
+msgid "Save a private copy"
+msgstr "Private Kopie speichern"
+
+msgid "Could not save the key. Choose a new file in a private folder. Existing files cannot be replaced."
+msgstr "Der Schlüssel konnte nicht gespeichert werden. Wählen Sie eine neue Datei in einem privaten Ordner. Vorhandene Dateien können nicht ersetzt werden."
+
+msgid "Printers and print queues can retain copies of your key. Continue?"
+msgstr "Drucker und Druckwarteschlangen können Kopien des Schlüssels aufbewahren. Fortfahren?"
+
+msgid "Could not print the key."
+msgstr "Der Schlüssel konnte nicht gedruckt werden."
+
+msgid "I checked my saved copy"
+msgstr "Ich habe meine gespeicherte Kopie geprüft"
+
+msgid "Add recovery key"
+msgstr "Wiederherstellungsschlüssel hinzufügen"
+
+msgid "Manage Encryption"
+msgstr "Verschlüsselung verwalten"
+
+msgid "Technical details"
+msgstr "Technische Details"
+
+msgid "UUID"
+msgstr "UUID"
+
+msgid "Header backup"
+msgstr "Header-Sicherung"
+
+msgid "Restore requires a closed secondary disk without startup dependencies."
+msgstr "Die Wiederherstellung erfordert ein geschlossenes zusätzliches Laufwerk ohne Startabhängigkeiten."
+
+msgid "Automatic mounting"
+msgstr "Automatisches Einhängen"
+
+msgid "Generate recovery key…"
+msgstr "Wiederherstellungsschlüssel erzeugen…"
+
+msgid "Back up header"
+msgstr "Header sichern"
+
+msgid "Enable automatic mounting"
+msgstr "Automatisches Einhängen aktivieren"
+
+msgid "Disable automatic mounting"
+msgstr "Automatisches Einhängen deaktivieren"
+
+msgid "Restore header…"
+msgstr "Header wiederherstellen…"
+
+msgid "Backup (newest first)"
+msgstr "Sicherung (neueste zuerst)"
+
+msgid "Backup &passphrase"
+msgstr "&Passphrase der Sicherung"
+
+msgid "Replace the header on %1 (%2) with backup %3? This removes newer keys and can reactivate old ones. Keep the disk closed."
+msgstr "Header auf %1 (%2) durch Sicherung %3 ersetzen? Neuere Schlüssel werden entfernt und alte Schlüssel können wieder gültig werden. Lassen Sie den Datenträger geschlossen."
+
+msgid "Manage encryption…"
+msgstr "Verschlüsselung verwalten…"
+
+msgid "Hide details"
+msgstr "Details ausblenden"
+
+msgid "Show details"
+msgstr "Details anzeigen"
+
+msgid "Install systemd-cryptsetup to enable automatic mounting."
+msgstr "Installieren Sie systemd-cryptsetup, um das automatische Einhängen zu aktivieren."
+
+msgid "A free slot is required for the startup key."
+msgstr "Für den Startschlüssel ist ein freier Schlüsselplatz erforderlich."
+
+msgid "Off"
+msgstr "Aus"
+
+msgid "On"
+msgstr "Ein"
+
+msgid "The startup key could not unlock this drive."
+msgstr "Der Startschlüssel konnte dieses Laufwerk nicht entsperren."
+
+msgid "Boot options disable automatic unlocking or mounting."
+msgstr "Die Startoptionen verhindern das automatische Entsperren oder Einhängen."
+
+msgid "Choose a printer. To save a private file, use Export."
+msgstr "Wählen Sie einen Drucker. Für eine private Datei wählen Sie „Exportieren“."
+
+msgid "Check %1. The startup key must be a private 39-byte file owned by root on the encrypted system drive."
+msgstr "Prüfen Sie %1. Der Startschlüssel muss eine private Datei mit 39 Byte auf dem verschlüsselten Systemlaufwerk sein und root gehören."
+
+msgid "Verify and reuse the existing startup key? This keeps your current keys and uses no additional slot."
+msgstr "Den vorhandenen Startschlüssel prüfen und wiederverwenden? Ihre Schlüssel bleiben erhalten und es wird kein weiterer Schlüsselplatz belegt."

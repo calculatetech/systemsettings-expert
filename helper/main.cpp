@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include "sleep.h"
-#include "luks.h"
+#include "startup.h"
 #include <QDBusUnixFileDescriptor>
 #include <QDataStream>
 #include <KLocalizedString>
@@ -398,7 +398,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     return i18n("Recovery incomplete. Check active swap and /var/lib/plasma-system-extensions/pending with an administrator before restarting.");
 }
 
-Luks::Volume volumeFor(const QString &number, const QString &uuid)
+Luks::Volume volumeFor(const QString &number, const QString &uuid, Luks::Startup &startup, bool creatingKey = false)
 {
     Snapshot s;
     scan(s, Probe());
@@ -415,7 +415,12 @@ Luks::Volume volumeFor(const QString &number, const QString &uuid)
     QDataStream out(&context, QIODevice::WriteOnly);
     out << e.blocks.text << e.crypttab.text << e.commandLine.text << e.fstab.text << e.fstab.error
         << e.grub.text << e.grub.error << e.kernelCmdline.text << e.kernelCmdline.error;
-    return {d->kernel, uuid, context, s.fixedSlot(*d), s.suppliesBoot(*d)};
+    Luks::Volume volume{d->kernel, uuid, context, s.fixedSlot(*d), s.suppliesBoot(*d)};
+    startup.plan(s, *d, volume);
+    QDataStream stamp(&volume.dependencies, QIODevice::Append);
+    // A new key is checked byte for byte during enrollment. Existing keys must match inspection.
+    stamp << startup.action << volume.offline << (creatingKey ? QByteArray() : startup.keyIdentity);
+    return volume;
 }
 }
 
@@ -453,24 +458,39 @@ public Q_SLOTS:
         idle.start();
         if (!allowed("luks.inspect"))
             return {};
-        return Luks::inspect(volumeFor(number, uuid), "/var/lib");
+        Luks::Startup startup;
+        auto info = Luks::inspect(volumeFor(number, uuid, startup), "/var/lib");
+        if (info.contains("stamp")) {
+            info.insert("startup", startup.summary);
+            info.insert("toggle", startup.action);
+            info.insert("newKey", startup.enroll);
+        }
+        return info;
     }
 
     QString Credential(QString number, QString uuid, QString stamp, QString action, int slot, int recovery,
                        QDBusUnixFileDescriptor socket)
     {
         idle.start();
-        if (!QStringList{"verify", "add", "change", "remove"}.contains(action))
+        if (!QStringList{"verify", "add", "change", "remove", "backup", "restore", "start", "stop"}.contains(action))
             return i18n("Unknown passphrase action.");
         if (!allowed("luks." + action))
             return {};
         Luks::Credentials keys;
         if (!keys.receive(socket.fileDescriptor()))
             return i18n("Cannot read the passphrases. No changes were made.");
-        const auto volume = volumeFor(number, uuid);
-        return Luks::apply(volume, "/var/lib", stamp, action, slot, recovery, keys, [&] {
-            return volumeFor(number, uuid) == volume && connection().interface()->isServiceRegistered(message().service()).value();
-        });
+        Luks::Startup startup;
+        const auto volume = volumeFor(number, uuid, startup);
+        const auto current = [&] {
+            Luks::Startup fresh;
+            return volumeFor(number, uuid, fresh, action == "start" && startup.enroll) == volume && connection().interface()->isServiceRegistered(message().service()).value();
+        };
+        if (action == "start" || action == "stop") {
+            if (action != startup.action)
+                return i18n("Startup settings changed. Refresh and check the volume.");
+            return startup.apply(volume, stamp, slot, keys, current);
+        }
+        return Luks::apply(volume, "/var/lib", stamp, action, slot, recovery, keys, current);
     }
 
     QString Apply(QString stamp, int size, bool active, bool boot, int priority, int bootPriority, int zswap)

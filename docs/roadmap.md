@@ -10,11 +10,10 @@ No task is active.
 
 ## Planned next
 
-- ⏭ **PSE-005 · 0.5 · Recover and unlock secondary disks.** Provide recovery keys, header backups and restore, protected keyfiles and automatic mounts. Test a missing drive at boot.
+- ⏭ **PSE-006 · 0.6 · Inspect trusted boot.** Show TPM diagnostics, platform configuration registers (PCRs) and measured boot evidence. Distinguish missing hardware from denied access.
 
 ## Planned later
 
-- ◻ **PSE-006 · 0.6 · Inspect trusted boot.** Show TPM diagnostics, platform configuration registers (PCRs) and measured boot evidence. Distinguish missing hardware from denied access.
 - ◻ **PSE-007 · 0.7 · Unlock secondary volumes with a TPM.** Support an optional PIN. Verify recovery after a policy change.
 - ◻ **PSE-008 · 0.8 · Unlock boot volumes.** Enable enrollment only for verified early boot configurations. Test a recovery passphrase when the token fails.
 - ◻ **PSE-009 · 0.9 · Broaden support.** Add FIDO2 and advanced policies. Run failure recovery tests and validate Kubuntu 26.04.
@@ -30,6 +29,7 @@ No task is declined.
 
 ## Completed
 
+- ✅ **PSE-005 · 0.5 · Recover and unlock secondary disks.** Disk Encryption keeps mount points and actions visible while technical details stay collapsed. Generate recovery keys, back up and restore LUKS headers, and configure optional startup mounts with protected keys. [Guest tests](testing.md#secondary-drives) covered interrupted setup, delayed unlock and a missing drive.
 - ✅ **PSE-004 · 0.4 · Manage LUKS1 and LUKS2 credentials.** Verify, add, change and remove passphrases. Protect startup recovery slots and report automatic header repairs detected during [disk checks](testing.md#test-disk-passphrases). Filter device lists and offer a one-time administrator check on all four pages.
 - ✅ **PSE-003 · 0.3 · Resize swap and repair resume.** Header switches reflect existing system settings. Virtual Memory supports priority repairs and managed swap resizing. Hibernation supports existing sleep settings and explains Secure Boot and lockdown. [Guest tests](testing.md#test-resizing-and-hibernation) verified resume on ext4 and Btrfs.
 - ✅ **PSE-002 · 0.2 · Set up swap.** Virtual Memory shows available methods and reuses eligible swap or suggests an editable size for a new ext4 or Btrfs file. Advanced controls activation, startup, priorities and zswap. [Test in a disposable guest](testing.md#test-the-swap-controls).

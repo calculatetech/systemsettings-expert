@@ -6,9 +6,9 @@
 - **Swap Methods** explains what your machine supports. A fully partitioned disk can still have space for a file.
 - **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
 - **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
-- **Disk Encryption** checks a passphrase without opening the drive. You can add a spare or replace a passphrase on LUKS1 and LUKS2 volumes.
+- **Disk Encryption** shows where each encrypted drive is mounted. Make a recovery key, back up the LUKS header or set a data drive to unlock when Linux starts.
 
-**0.4 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
+**0.5 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
 
@@ -34,11 +34,11 @@ On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a priva
 
 **Unknown** means the page needs more information. If you see **Permission denied**, choose **Check as Administrator…** in the toolbar or its overflow menu. The service reads all four pages once. The results show what the administrator can access. Choose **Refresh** to return to your own permissions. Saving changes still requires separate authorization.
 
-## Change a disk passphrase
+## Manage an encrypted drive
 
-Go to **Security & Privacy → Disk Encryption**. The page shows encrypted volumes and their mappings. It hides mounted disk images and unrelated drives. Find the drive, choose **Manage passphrases…** and authorize inspection. Match the UUID to the drive. A slot is a numbered place where LUKS stores an unlock method. **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
+Go to **Security & Privacy → Disk Encryption**. Find your drive by its label, size and mount points. **Show details** reveals the devices behind it. Choose **Manage encryption…** and authorize inspection. Open **Technical details** to check the UUID and key slots. A slot is a numbered place where LUKS stores an unlock method. **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
 
-LUKS2 keeps two copies of its header. When you open **Manage passphrases…** or check a passphrase, cryptsetup may automatically repair a damaged copy. Disk Encryption tells you when it confirms a repair. If the repair changed the settings you reviewed, reopen the dialog before trying again.
+LUKS2 keeps two copies of its header. When you open **Manage encryption…** or check a passphrase, cryptsetup may automatically repair a damaged copy. Disk Encryption tells you when it confirms a repair. If the repair changed the settings you reviewed, reopen the dialog before trying again.
 
 With only one passphrase, choose **Add passphrase** first and keep the spare somewhere safe. To change or remove a passphrase, enter it and a different working passphrase for a second slot. A change puts the new passphrase in a free slot and verifies it before removing the old one. Slots linked to hardware tokens stay protected.
 
@@ -46,18 +46,28 @@ If boot files are encrypted, check **Startup** in the dialog. On a standard GRUB
 
 **Passphrase actions take effect immediately after authorization.** Check any automatic unlock setup before removing a credential. [Try this on a disposable drive](docs/testing.md#test-disk-passphrases).
 
+### Prepare for recovery
+
+Choose **Generate recovery key…** to make a spare passphrase. Save a private copy away from the drive. After enrollment, use **Verify passphrase** to check the saved copy. A printer or print queue may retain it.
+
+**Back up header** saves the information LUKS needs to unlock the disk. It does not copy your files. Protect the backup because old passphrases may still work with it. **Restore header…** replaces the current keys with the saved ones. It requires a closed secondary disk, a readable matching header and a working passphrase from the backup.
+
+### Mount a data drive at startup
+
+Unlock the secondary ext4 drive first. Choose **Enable automatic mounting** and review the proposed mount point. Linux keeps a separate key on your encrypted system drive and can start without the data drive attached. If setup stops after adding the key, reopen the dialog and confirm reuse. The service checks the saved key before trying again. Disabling automatic mounting keeps the key and leaves current mounts alone. See the [supported layouts and recovery steps](docs/testing.md#secondary-drives).
+
 ## Find a page
 
 | Search in System Settings | Open | What you can check | Debian package |
 | --- | --- | --- | --- |
 | swap, zram | System → Virtual Memory | Which swap areas are active, how much they use and which should start at boot | `kcm-virtualmemory` |
 | resume, hibernate | System → Hibernation | Whether the resume device and file location agree with active swap | `kcm-hibernation` |
-| LUKS, disk | Security & Privacy → Disk Encryption | Volume status, LUKS slots and passphrases | `kcm-disk-encryption` |
+| LUKS, disk | Security & Privacy → Disk Encryption | Passphrases, recovery and automatic mounting | `kcm-disk-encryption` |
 | TPM, PIN | Security & Privacy → Trusted Platform Module | Which TPM device Linux sees, its version and whether you can access it | `kcm-tpm` |
 
 Press **F5** to refresh or **Page Up** and **Page Down** to scroll. The pages are available in English and German.
 
-## Try 0.4 without installing it
+## Try 0.5 without installing it
 
 On a Debian 13 Plasma desktop, run these commands from the repository root. Only the dependencies need administrator access.
 

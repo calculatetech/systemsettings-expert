@@ -12,6 +12,31 @@ KCM.SimpleKCM {
     implicitWidth: Kirigami.Units.gridUnit * 36
     implicitHeight: Kirigami.Units.gridUnit * 30
 
+    component Field: RowLayout {
+        id: row
+        required property var modelData
+        Layout.fillWidth: true
+        spacing: Kirigami.Units.largeSpacing
+
+        Controls.Label {
+            Layout.preferredWidth: Math.min(page.width * 0.32, Kirigami.Units.gridUnit * 12)
+            Layout.alignment: Qt.AlignTop
+            visible: text.length > 0
+            text: row.modelData.label
+            textFormat: Text.PlainText
+            font.weight: Font.Medium
+            wrapMode: Text.Wrap
+            Accessible.ignored: true
+        }
+        Controls.Label {
+            Layout.fillWidth: true
+            text: row.modelData.value
+            textFormat: Text.PlainText
+            wrapMode: Text.Wrap
+            Accessible.name: (row.modelData.label + " " + text).trim()
+        }
+    }
+
     Shortcut {
         sequence: "PgDown"
         enabled: page.visible && page.flickable.contentHeight > page.flickable.height
@@ -92,6 +117,8 @@ KCM.SimpleKCM {
             model: !editor.item || editor.item.overview ? kcm.sections : []
             delegate: ColumnLayout {
                 id: group
+                property alias expanded: details.checked
+                objectName: group.modelData.details ? "encryptedVolume" : ""
                 required property var modelData
                 required property int index
                 Layout.fillWidth: true
@@ -122,38 +149,32 @@ KCM.SimpleKCM {
                 }
                 Repeater {
                     model: group.modelData.rows
-                    delegate: RowLayout {
-                        id: row
-                        required property var modelData
-                        Layout.fillWidth: true
-                        spacing: Kirigami.Units.largeSpacing
-
-                        Controls.Label {
-                            Layout.preferredWidth: Math.min(page.width * 0.32, Kirigami.Units.gridUnit * 12)
-                            Layout.alignment: Qt.AlignTop
-                            visible: text.length > 0
-                            text: row.modelData.label
-                            textFormat: Text.PlainText
-                            font.weight: Font.Medium
-                            wrapMode: Text.Wrap
-                            Accessible.ignored: true
-                        }
-                        Controls.Label {
-                            Layout.fillWidth: true
-                            text: row.modelData.value
-                            textFormat: Text.PlainText
-                            wrapMode: Text.Wrap
-                            Accessible.name: (row.modelData.label + " " + text).trim()
-                        }
+                    delegate: Field {}
+                }
+                Flow {
+                    Layout.fillWidth: true
+                    visible: !!group.modelData.details
+                    spacing: Kirigami.Units.smallSpacing
+                    Controls.Button {
+                        visible: !!group.modelData.luks
+                        enabled: !kcm.busy
+                        text: i18nd("plasma-system-extensions", "Manage encryption…")
+                        icon.name: "dialog-password"
+                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid)
+                    }
+                    Controls.ToolButton {
+                        id: details
+                        checkable: true
+                        text: checked ? i18nd("plasma-system-extensions", "Hide details") : i18nd("plasma-system-extensions", "Show details")
+                        icon.name: checked ? "arrow-down" : "arrow-right"
+                        Accessible.name: text + " " + group.modelData.title
                     }
                 }
-                Controls.Button {
-                    visible: !!group.modelData.luks
-                    enabled: !kcm.busy
-                    text: i18nd("plasma-system-extensions", "Manage passphrases…")
-                    icon.name: "dialog-password"
-                    onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid)
+                Repeater {
+                    model: details.checked ? group.modelData.details : []
+                    delegate: Field {}
                 }
+
             }
         }
     }

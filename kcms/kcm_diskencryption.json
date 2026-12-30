@@ -2,12 +2,12 @@
     "KPlugin": {
         "Name": "Disk Encryption",
         "Icon": "drive-encrypted",
-        "Description": "Inspect volumes and manage LUKS passphrases",
+        "Description": "Manage encrypted drives, recovery keys and automatic mounting",
         "Name[de]": "Datenträgerverschlüsselung",
-        "Description[de]": "Datenträger anzeigen und LUKS-Passwörter verwalten"
+        "Description[de]": "Verschlüsselte Laufwerke, Wiederherstellungsschlüssel und automatisches Einhängen verwalten"
     },
-    "X-KDE-Keywords": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,TPM,PIN",
+    "X-KDE-Keywords": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,recovery,backup,mount,TPM,PIN",
     "X-KDE-System-Settings-Parent-Category": "security-privacy",
     "X-KDE-Weight": 65,
-    "X-KDE-Keywords[de]": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,TPM,PIN,Verschlüsselung,Festplatte,Passwort"
+    "X-KDE-Keywords[de]": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,recovery,backup,mount,TPM,PIN,Verschlüsselung,Festplatte,Passwort"
 }

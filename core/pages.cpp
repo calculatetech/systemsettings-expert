@@ -722,28 +722,56 @@ QVariantList volumes(const Snapshot &s)
     QVariantList page;
     issues(page, s.storageIssues);
     for (const auto &d : s.devices) {
-        if (s.loopBacked(&d) || !anyBacking(&d, s, [](const Device *p) { return p && (p->encrypted || encryptedContainer(*p)); }))
+        const bool container = encryptedContainer(d);
+        if (s.loopBacked(&d) || (!container && d.type != "crypt"))
             continue;
-        Section section{d.path, "drive-encrypted"};
-        section.add(i18n("Type"), d.type.isEmpty() ? unknown() : d.type);
-        section.add(i18n("Format"), d.fs.isEmpty() ? unknown() : d.fs);
-        section.add(i18n("Capacity"), sizeText(d.bytes));
-        section.add(i18n("Identifier"), d.id());
-        section.add(i18n("Encryption"), encryption(&d, s));
-        if (!d.parents.isEmpty())
-            section.add(i18n("Backed by"), d.parents.join(", "));
-        if (d.fs == "crypto_LUKS") {
-            QStringList mappings;
-            for (const auto &child : s.devices)
-                if (child.type == "crypt" && child.parents.contains(d.path) && !s.loopBacked(&child))
-                    mappings << child.path;
-            section.add(i18n("Unlock"), mappings.isEmpty() ? i18n("No open mapping detected") : mappings.join(", "));
+        if (!container && anyBacking(&d, s, [](const Device *parent) { return parent && encryptedContainer(*parent); }))
+            continue;
+
+        const bool luks = d.fs == "crypto_LUKS";
+        const bool identified = luks && !d.number.isEmpty() && !d.uuid.isEmpty() && s.resolve("UUID=" + d.uuid) == &d;
+        QStringList mappings, mounts, labels;
+        Section details{d.path, "drive-encrypted"};
+        auto describe = [&](const Device &part) {
+            if (!part.label.isEmpty())
+                labels << part.label;
+            mounts << part.mounts;
+            details.add(i18n("Type"), part.type.isEmpty() ? unknown() : part.type);
+            details.add(i18n("Format"), part.fs.isEmpty() ? unknown() : part.fs);
+            details.add(i18n("Capacity"), sizeText(part.bytes));
+            details.add(i18n("Identifier"), part.id());
+            details.add(i18n("Encryption"), encryption(&part, s));
+            if (!part.parents.isEmpty())
+                details.add(i18n("Backed by"), part.parents.join(", "));
+            if (&part == &d && luks)
+                details.add(i18n("Unlock"), mappings.isEmpty() ? i18n("No open mapping detected") : mappings.join(", "));
+            details.add(i18n("Mounts"), part.mounts.isEmpty() ? i18n("None reported") : part.mounts.join(", "));
+        };
+        for (const auto &child : s.devices)
+            if (child.type == "crypt" && child.parents.contains(d.path) && !s.loopBacked(&child))
+                mappings << child.path;
+        describe(d);
+        for (const auto &child : s.devices) {
+            if (&child == &d || encryptedContainer(child) || s.loopBacked(&child)
+                || !anyBacking(&child, s, [&](const Device *p) { return p == &d; }))
+                continue;
+            details.add({}, child.path);
+            describe(child);
         }
-        section.add(i18n("Mounts"), d.mounts.isEmpty() ? i18n("None reported") : d.mounts.join(", "));
-        const bool identified = d.fs == "crypto_LUKS" && !d.number.isEmpty() && !d.uuid.isEmpty() && s.resolve("UUID=" + d.uuid) == &d;
-        if (d.fs == "crypto_LUKS" && !identified)
-            section.add(i18n("Passphrases"), i18n("Cannot identify a unique device. Check the UUID and refresh."));
-        auto item = section.render().toMap();
+        mounts.removeDuplicates();
+        labels.removeDuplicates();
+        Section summary{d.path, "drive-encrypted"};
+        if (!labels.isEmpty())
+            summary.add(i18n("Label"), labels.join(", "));
+        summary.add(i18n("Size"), sizeText(d.bytes));
+        summary.add(i18n("Status"), !container || !mappings.isEmpty() ? i18n("Unlocked")
+                    : luks ? i18n("Locked") : i18n("Encrypted container"));
+        summary.add(i18n("Mount points"), mounts.isEmpty() ? i18n("Not mounted") : mounts.join(", "));
+        if (luks && !identified)
+            summary.add(i18n("Passphrases"), i18n("Cannot identify a unique device. Check the UUID and refresh."));
+        auto item = summary.render().toMap();
+        details.rows.prepend(QVariantMap{{"label", ""}, {"value", d.path}});
+        item.insert("details", details.rows);
         if (identified)
             item.insert("luks", QVariantMap{{"number", d.number}, {"uuid", d.uuid}});
         page << item;

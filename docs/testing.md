@@ -1,8 +1,8 @@
-# Testing Plasma System Extensions 0.4
+# Testing Plasma System Extensions 0.5
 
 ## Build and test on Debian 13
 
-Follow the [build and launch instructions](../README.md#try-04-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+Follow the [build and launch instructions](../README.md#try-05-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
 
 ## Install local packages
 
@@ -15,20 +15,20 @@ dpkg-buildpackage -us -uc -b
 As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
 
 ```sh
-apt-get install --no-install-recommends ../plasma-system-extensions-common_0.4.0_*.deb ../kcm-virtualmemory_0.4.0_*.deb
+apt-get install --no-install-recommends ../plasma-system-extensions-common_0.5.0_*.deb ../kcm-virtualmemory_0.5.0_*.deb
 ```
 
 For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
 
 ```sh
-apt-get install ../plasma-system-extensions-service_0.4.0_*.deb
+apt-get install ../plasma-system-extensions-service_0.5.0_*.deb
 ```
 
 For all four pages and the service, install the metapackage and its local dependencies together.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_0.4.0_*.deb ../plasma-system-extensions_0.4.0_*.deb ../plasma-system-extensions-service_0.4.0_*.deb \
-  ../kcm-virtualmemory_0.4.0_*.deb ../kcm-hibernation_0.4.0_*.deb ../kcm-disk-encryption_0.4.0_*.deb ../kcm-tpm_0.4.0_*.deb
+apt-get install ../plasma-system-extensions-common_0.5.0_*.deb ../plasma-system-extensions_0.5.0_*.deb ../plasma-system-extensions-service_0.5.0_*.deb \
+  ../kcm-virtualmemory_0.5.0_*.deb ../kcm-hibernation_0.5.0_*.deb ../kcm-disk-encryption_0.5.0_*.deb ../kcm-tpm_0.5.0_*.deb
 ```
 
 Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.
@@ -77,12 +77,22 @@ Trusted Platform Module still provides inspection only. Check that refreshing pi
 
 Use a snapshot of a disposable guest. Install the common package, Disk Encryption and the matching system service. Prepare separate test disks with LUKS1 and LUKS2 and known test passphrases. Keep a separate backup. Leave each disk attached and avoid other writers throughout an operation.
 
-1. Open **Disk Encryption**. Compare the mapping and mount information with `lsblk -f`. Choose **Manage passphrases…** and compare the UUID, cipher, key size, token associations and slots with `cryptsetup luksDump` for that disk. Verify the original passphrase and try a wrong one. Neither should open a mapping.
+1. Open **Disk Encryption**. Compare the mapping and mount information with `lsblk -f`. Choose **Manage encryption…**, expand **Technical details** and compare the UUID, cipher, key size, token associations and slots with `cryptsetup luksDump` for that disk. Verify the original passphrase and try a wrong one. Neither should open a mapping.
 2. Add a second passphrase. Verify it independently with `cryptsetup open --test-passphrase --key-slot N DEVICE` using the slot number and the disposable device path. Always enter secrets at the prompt.
 3. Change the original using the second as recovery. Check the new slot, the recovery slot and the retired slot independently. Cancel a removal and check again. Remove one passphrase and confirm the last one remains protected.
 4. Open the dialog, add a passphrase externally and try the old selection. The service should refuse it. Reopen the dialog and confirm the new slot appears. Check that denied authorization leaves the header intact.
 
 The service supports ordinary passphrases on uniquely identified block devices with attached headers. You need a free slot to add or change a passphrase. Token slots, ignored slots and unbound keys are unavailable. A fixed startup slot can block retirement. A slot alone cannot tell you whether a startup script uses its credential. Verify your boot and recovery arrangements separately.
+
+#### Secondary drives
+
+Use a disposable guest with an ext4 root directly on LUKS and /etc on that filesystem. Attach a second encrypted drive. On both LUKS versions, try **Back up header**, add a recovery key and verify both keys separately. Test cancellation and denied access. Check that export refuses existing files. Cancel at the print warning. Close the secondary disk and restore the earlier header. Only the original key should work. Backups under /var/lib/pse-header-* and pre-restore copies under /var/lib/pse-luks-* are sensitive. Keep a separate offline backup for a lost or unreadable header.
+
+Open a secondary ext4 volume directly on LUKS. Check that **Enable automatic mounting** adds a private key under /etc and optional entries in crypttab and fstab. Verify the key independently. Check the original passphrase again. Reboot with the drive attached and check the proposed folder under /mnt. Repeat without the drive. Linux should start without prompting for the missing drive.
+
+On a snapshot, block the fstab write after enrollment. Restore write access, reopen the dialog and confirm reuse. Check that the header and key stay identical and each table gains one entry. Repeat with a full header and a working key enrolled outside the app. A wrong key, a replacement after inspection or a key mounted from unprotected storage must leave both tables unchanged.
+
+Disable and re-enable the pair. Check that unrelated lines survive and no new slots appear. Changes take effect at the next boot. An administrator can compare the tables with the protected copies in /var/lib/pse-startup-* after an interrupted write. Keep the key until an independent passphrase works and you know which slot it uses. Disabling startup does not revoke a key.
 
 #### Automatic LUKS2 header repairs
 

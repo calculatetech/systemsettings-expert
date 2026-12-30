@@ -7,14 +7,17 @@
 #include <optional>
 
 namespace Luks {
+inline constexpr int startupKeySize = 39;
+
 struct Volume {
     QString path, uuid;
     QByteArray dependencies;
     bool pinned = false;
     std::optional<bool> boot = false;
+    bool offline = false;
     bool operator==(const Volume &) const = default;
 };
 QVariantMap inspect(const Volume &volume, const QString &directory);
 QString apply(const Volume &volume, const QString &directory, const QString &stamp, const QString &action,
-              int slot, int recovery, const Credentials &keys, const std::function<bool()> &stillCurrent);
+              int slot, int recovery, const Credentials &keys, const std::function<bool()> &stillCurrent, bool *success = nullptr);
 }
