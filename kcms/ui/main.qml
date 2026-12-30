@@ -151,16 +151,8 @@ KCM.SimpleKCM {
                     model: group.modelData.rows
                     delegate: Field {}
                 }
-                Controls.ToolButton {
-                    id: revealDrives
-                    objectName: visible ? "driveList" : ""
-                    visible: !!group.modelData.drives
-                    checkable: true
-                    icon.name: checked ? "arrow-down" : "arrow-right"
-                    text: checked ? i18nd("plasma-system-extensions", "Hide drives") : i18nd("plasma-system-extensions", "Show drives")
-                }
                 Repeater {
-                    model: revealDrives.checked ? group.modelData.drives : []
+                    model: group.modelData.drives ?? []
                     delegate: Controls.Button {
                         required property var modelData
                         icon.name: "dialog-password"

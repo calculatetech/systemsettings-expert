@@ -23,7 +23,7 @@ The [Linux TPM interface](https://github.com/torvalds/linux/blob/v6.12/drivers/c
 
 Use a disposable Debian 13 guest with a fresh software TPM 2.0, systemd-cryptsetup, the Plasma service and a spare LUKS2 drive. Put a test file on it and keep its passphrase. Unmount and lock it. Use a simple disk or partition without startup or resume dependencies. The service checks for the systemd token plugin and /dev/tpmrm0.
 
-1. Open **Show drives** in Trusted Platform Module or **TPM unlock…** in Disk Encryption. Cancel once. Compare the header with `cryptsetup luksDump DEVICE` before and after.
+1. In Trusted Platform Module, check that **Drive unlock** lists the drive immediately. Select its unlock button. In Disk Encryption, use **TPM unlock…** for the same drive. Cancel once. Compare the header with `cryptsetup luksDump DEVICE` before and after.
 2. Set up TPM unlock with your passphrase. Try mismatched PIN entries first. Confirm a PIN and check the new systemd-tpm2 token, its PIN flag and SHA-256 PCR 7. This register usually measures Secure Boot policy. It cannot establish that all boot software is safe.
 3. Choose **Unlock with TPM**. Mount the reported mapping, read the test file, unmount and lock it. Repeat after changing register 7 **only in the disposable guest** with `tpm2_pcrextend 7:sha256=$(printf %064d 1)`. Expect TPM unlock to fail. Choose **Unlock with passphrase** and read the same file.
 4. Check why the measurement changed before trusting the new state. Unmount and lock the drive, then refresh. **Remove TPM method** revokes the selected method immediately after confirmation and passphrase verification. Shared slots stay protected. Refresh and set up TPM unlock again. Try without a PIN and confirm that both unlock methods work.

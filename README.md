@@ -43,7 +43,7 @@ Open **Security & Privacy → Trusted Platform Module**. If access is restricted
 
 ## Unlock a data drive with the TPM
 
-Choose **Show drives** on the TPM page or **TPM unlock…** in Disk Encryption. Select a locked LUKS2 data drive without startup dependencies. The dialog reads its current TPM methods, including those set up elsewhere.
+On the TPM page, select your drive under **Drive unlock**. In Disk Encryption, choose **TPM unlock…** beside the drive. Use a locked LUKS2 data drive without startup dependencies. The dialog reads its current TPM methods, including those set up elsewhere.
 
 Use your existing passphrase to set up unlock. The default asks for a PIN. Without a PIN, someone with your computer may be able to unlock the drive. Choose **Unlock with TPM** to open it, then mount it in your file manager. This leaves startup settings alone.
 
