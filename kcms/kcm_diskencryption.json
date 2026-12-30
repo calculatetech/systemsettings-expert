@@ -2,9 +2,9 @@
     "KPlugin": {
         "Name": "Disk Encryption",
         "Icon": "drive-encrypted",
-        "Description": "Inspect storage volumes and encryption mappings",
+        "Description": "Inspect volumes and manage LUKS passphrases",
         "Name[de]": "Datenträgerverschlüsselung",
-        "Description[de]": "Datenträger und verschlüsselte Zuordnungen anzeigen"
+        "Description[de]": "Datenträger anzeigen und LUKS-Passwörter verwalten"
     },
     "X-KDE-Keywords": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,TPM,PIN",
     "X-KDE-System-Settings-Parent-Category": "security-privacy",

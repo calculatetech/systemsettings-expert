@@ -728,7 +728,13 @@ QVariantList volumes(const Snapshot &s)
             section.add(i18n("Unlock"), mappings.isEmpty() ? i18n("No open mapping detected") : mappings.join(", "));
         }
         section.add(i18n("Mounts"), d.mounts.isEmpty() ? i18n("None reported") : d.mounts.join(", "));
-        page << section.render();
+        const bool identified = d.fs == "crypto_LUKS" && !d.number.isEmpty() && !d.uuid.isEmpty() && s.resolve("UUID=" + d.uuid) == &d;
+        if (d.fs == "crypto_LUKS" && !identified)
+            section.add(i18n("Passphrases"), i18n("Cannot identify a unique device. Check the UUID and refresh."));
+        auto item = section.render().toMap();
+        if (identified)
+            item.insert("luks", QVariantMap{{"number", d.number}, {"uuid", d.uuid}});
+        page << item;
     }
     return page;
 }

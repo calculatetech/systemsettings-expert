@@ -2,7 +2,7 @@ Source: plasma-system-extensions
 Section: kde
 Priority: optional
 Maintainer: Plasma System Extensions contributors <maintainers@example.invalid>
-Build-Depends: debhelper-compat (= 13), systemd <!nocheck>, gettext, cmake, ninja-build, extra-cmake-modules,
+Build-Depends: debhelper-compat (= 13), systemd <!nocheck>, cryptsetup-bin <!nocheck>, libcryptsetup-dev, pkg-config, gettext, cmake, ninja-build, extra-cmake-modules,
  qt6-base-dev, qt6-declarative-dev, libkf6coreaddons-dev, libkf6kcmutils-dev,
  libkf6i18n-dev, libkirigami-dev, qml6-module-org-kde-kirigami,
  qml6-module-org-kde-kcmutils, qml6-module-qtquick-controls,
@@ -47,8 +47,9 @@ Package: kcm-disk-encryption
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  systemsettings | libkf6kcmutils-bin
-Description: inspect volumes and encryption mappings in Plasma
- Inspect volumes and encryption mappings from a read-only System Settings page.
+Recommends: plasma-system-extensions-service (= ${binary:Version})
+Description: manage disk encryption passphrases in Plasma
+ Inspect volumes and mappings and manage LUKS1 and LUKS2 passphrases.
 
 Package: kcm-tpm
 Architecture: any
@@ -62,5 +63,5 @@ Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  dbus, polkitd, systemd, util-linux
 Suggests: btrfs-progs
-Description: authorized swap changes for Plasma System Settings
- Check system state and apply swap changes through Polkit and D-Bus.
+Description: authorized storage changes for Plasma System Settings
+ Check system state and apply swap, hibernation and LUKS changes through Polkit and D-Bus.

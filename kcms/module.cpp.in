@@ -18,6 +18,10 @@
 #include <QMessageBox>
 #endif
 
+#ifdef DISK_SETTINGS
+void manageCredentials(const QString &path, const QString &number, const QString &uuid);
+#endif
+
 class @plugin@ : public KQuickConfigModule
 {
     Q_OBJECT
@@ -51,6 +55,18 @@ public:
             refresh();
     }
 
+#ifdef DISK_SETTINGS
+    Q_INVOKABLE void manage(const QString &path, const QString &number, const QString &uuid)
+    {
+        if (busy())
+            return;
+        applying = true;
+        Q_EMIT updated();
+        manageCredentials(path, number, uuid);
+        applying = false;
+        refresh();
+    }
+#endif
     QVariantList sections() const { return inventory.pages.value("@page@"); }
     bool sleepPage() const { return QStringLiteral("@page@") == "hibernation"; }
     bool editable() const { return sleepPage() || QStringLiteral("@page@") == "virtualmemory"; }

@@ -1,8 +1,8 @@
-# Testing Plasma System Extensions 0.3
+# Testing Plasma System Extensions 0.4
 
 ## Build and test on Debian 13
 
-Follow the [build and launch instructions](../README.md#try-03-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+Follow the [build and launch instructions](../README.md#try-04-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
 
 ## Install local packages
 
@@ -15,20 +15,20 @@ dpkg-buildpackage -us -uc -b
 As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
 
 ```sh
-apt-get install --no-install-recommends ../plasma-system-extensions-common_0.3.0_*.deb ../kcm-virtualmemory_0.3.0_*.deb
+apt-get install --no-install-recommends ../plasma-system-extensions-common_0.4.0_*.deb ../kcm-virtualmemory_0.4.0_*.deb
 ```
 
 For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
 
 ```sh
-apt-get install ../plasma-system-extensions-service_0.3.0_*.deb
+apt-get install ../plasma-system-extensions-service_0.4.0_*.deb
 ```
 
 For all four pages and the service, install the metapackage and its local dependencies together.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_0.3.0_*.deb ../plasma-system-extensions_0.3.0_*.deb ../plasma-system-extensions-service_0.3.0_*.deb \
-  ../kcm-virtualmemory_0.3.0_*.deb ../kcm-hibernation_0.3.0_*.deb ../kcm-disk-encryption_0.3.0_*.deb ../kcm-tpm_0.3.0_*.deb
+apt-get install ../plasma-system-extensions-common_0.4.0_*.deb ../plasma-system-extensions_0.4.0_*.deb ../plasma-system-extensions-service_0.4.0_*.deb \
+  ../kcm-virtualmemory_0.4.0_*.deb ../kcm-hibernation_0.4.0_*.deb ../kcm-disk-encryption_0.4.0_*.deb ../kcm-tpm_0.4.0_*.deb
 ```
 
 Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.
@@ -65,7 +65,36 @@ On a machine with an existing static resume device, compare the Hibernation swit
 
 For an existing target configured outside the page, Apply uses a systemd sleep override. It leaves the boot loader, initial RAM disk and swap in place. Disabling hibernation this way keeps the resume arguments for later use. Confirm the effective settings with `systemd-analyze cat-config systemd/sleep.conf`. If a later file overrides a change, the helper restores the previous settings. Changing targets or repairing the boot files in this case requires a separate boot configuration change. An offset alone cannot identify a target.
 
-Disk Encryption and Trusted Platform Module still provide inspection only. Check that refreshing picks up a changed mapping or device access permission.
+Trusted Platform Module still provides inspection only. Check that refreshing picks up a changed device access permission.
+
+### Test disk passphrases
+
+Use a snapshot of a disposable guest. Install the common package, Disk Encryption and the matching system service. Prepare separate test disks with LUKS1 and LUKS2 and known test passphrases. Keep a separate backup. Leave each disk attached and avoid other writers throughout an operation.
+
+1. Open **Disk Encryption**. Compare the mapping and mount information with `lsblk -f`. Choose **Manage passphrases…** and compare the UUID, cipher, key size, token associations and slots with `cryptsetup luksDump` for that disk. Verify the original passphrase and try a wrong one. Neither should open a mapping.
+2. Add a second passphrase. Verify it independently with `cryptsetup open --test-passphrase --key-slot N DEVICE` using the slot number and the disposable device path. Always enter secrets at the prompt.
+3. Change the original using the second as recovery. Check the new slot, the recovery slot and the retired slot independently. Cancel a removal and check again. Remove one passphrase and confirm the last one remains protected.
+4. Open the dialog, add a passphrase externally and try the old selection. The service should refuse it. Reopen the dialog and confirm the new slot appears. Check that denied authorization leaves the header intact.
+
+The service supports ordinary passphrases on uniquely identified block devices with attached headers. You need a free slot to add or change a passphrase. Token slots, ignored slots and unbound keys are unavailable. A fixed startup slot can block retirement. A slot alone cannot tell you whether a startup script uses its credential. Verify your boot and recovery arrangements separately.
+
+#### Automatic LUKS2 header repairs
+
+The [cryptsetup library](https://github.com/mbroz/cryptsetup/blob/v2.7.5/lib/luks2/luks2_disk_metadata.c) can restore one damaged or outdated copy from its peer during a normal header load. This can happen even if you only inspect the slots. The page leaves recovery to the library. It reports a confirmed repair separately from the result of your request. A repair that changes the reviewed header invalidates that review.
+
+Run `build/bin/luks_test automaticRepair` on disposable images. Check the repair notice on the first inspection and its absence on the second. A successful load alone does not prove a repair. Detection checks for one rewritten copy, an unchanged peer, matching metadata and valid SHA-256 or SHA-512 checksums. An unreadable copy or an unfamiliar format can prevent confirmation.
+
+The Debian guest test used a 64 KiB metadata area and 13 reserved slots. Page Down reached the last slot, Tab left the list and reopening the volume showed no second repair notice. With every slot reserved the details and Close button remained accessible.
+
+#### Encrypted boot files
+
+The helper follows the devices behind `/boot`, or `/` if boot files share the root filesystem. It also follows a separate `/boot/grub`. A missing or mismatched boot mount can prevent removal and replacement. Check `findmnt -T /boot`, `lsblk -f` and `/etc/fstab`, correct the mount and reopen the dialog.
+
+[GRUB 2.12](https://www.gnu.org/software/grub/manual/grub/grub.pdf#page=92) requires PBKDF2 for LUKS2. The supported profile uses AES-XTS with plain64 and SHA-256 or SHA-512. The helper checks the recovery slot's settings and verifies its passphrase. On a boot volume with a matching slot it uses libcryptsetup's PBKDF2 benchmark for new passphrases. Ordinary data volumes keep the library defaults. For the [GRUB keyboard prompt](https://github.com/rhboot/grub2/blob/grub-2.12/grub-core/lib/crypto.c#L454), use at most 254 printable ASCII characters. Check your startup keyboard layout.
+
+Use a disposable guest with encrypted boot storage. Try to remove the only PBKDF2 slot using an Argon2 recovery passphrase. Verify that the header is unchanged. Add a spare, test it at the GRUB prompt, then use it to change the original. Test the replacement at the same prompt before removing the spare. The helper cannot verify the modules in your firmware's boot image or custom unlock scripts.
+
+If a write cannot be confirmed, keep the volume open and check each credential before restarting. The service can leave a private directory under `/var/lib/pse-luks-*` with the original header and an operation record. An old header can restore access with an old password. Keep it protected and ask an administrator to reconcile the slots. Restoring it blindly could discard later changes.
 
 ### Secure Boot and kernel lockdown
 
@@ -134,6 +163,10 @@ Plasma 6.3 uses `system-administration` for System and `security-privacy` for Se
 
 ## What the checks showed
 
+For 0.4, `ctest --test-dir build -R '^luks$' --output-on-failure` exercised both header formats on disposable files in Debian 13 and Ubuntu 26.04. It used cryptsetup to check the resulting slots independently, including after interruption between adding and retiring a passphrase.
+
+A networkless Debian 13 KVM guest loaded the Disk Encryption page offscreen as an unprivileged user. A guest-only Polkit rule denied and then allowed addition. Keyboard input added a passphrase on each format. Cryptsetup verified both additions. A wrong device number, duplicate UUID, stale crypttab, denied authorization and canceled removal left the test disk unchanged. A separate guest test mounted encrypted `/boot`. Direct requests to retire the only PBKDF2 slot using an Argon2 survivor failed without changing the test disk. A GRUB 2.12 CD image used `cryptomount` and read a marker from the encrypted filesystem after replacement. These checks do not exercise a desktop authentication agent, the installed bootloader or a complete firmware-to-desktop boot.
+
 In 0.3 the Debian 13 KVM guest loaded Hibernation as a normal user without Virtual Memory installed. A guest-only Polkit rule authorized a new file, a stale offset repair and a resize from 2 to 3 GiB on ext4 and Btrfs. Repeating the plan left both generated boot files unchanged. On ext4 a forced GRUB failure restored the previous active inode, fstab, GRUB configuration and initial RAM disk. Both guests powered off and resumed with the same boot ID and a surviving process holding an in-memory random value. QEMU used the generated resume arguments and rebuilt initial RAM disk directly. This tests the kernel path separately from firmware boot and the desktop logind prompt.
 
 For 0.2, the swapStopSafety, swapSetupControls, swapOwnership and swapStartup fixtures cover recommendations, navigation, reset, capacity limits, unallocated space, startup edits and stale state. The other eight cases below continue to exercise the read-only inventory.
@@ -184,4 +217,4 @@ An unmatched apostrophe can make a resume argument look like part of a credentia
 
 The [kernel describes resume offsets in pages](https://docs.kernel.org/power/swsusp-and-swap-files.html). The backend checks the first [FIEMAP extent](https://docs.kernel.org/filesystems/fiemap.html) on ext4 and uses [Btrfs-specific mapping](https://btrfs.readthedocs.io/en/latest/Swapfile.html) on Btrfs. Never infer an offset from a reused path.
 
-Disk Encryption reports visible metadata and mapping relationships. TPM access reflects device permissions only. No test verified credentials, early unlock, TPM commands, measured boot or sleep on physical hardware. Full Kubuntu installation, bootloader variants and physical hardware remain untested.
+Disk Encryption reports visible metadata and mapping relationships. TPM access reflects device permissions only. The TPM checks did not verify early unlock, TPM commands, measured boot or sleep on physical hardware. Full Kubuntu installation, bootloader variants and physical hardware remain untested.

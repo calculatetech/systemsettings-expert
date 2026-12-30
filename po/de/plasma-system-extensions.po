@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 msgid ""
 msgstr ""
-"Project-Id-Version: plasma-system-extensions 0.3.0\n"
+"Project-Id-Version: plasma-system-extensions 0.4.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-29 03:23-0500\n"
 "PO-Revision-Date: 2026-12-28 18:00+0000\n"
@@ -885,3 +885,192 @@ msgstr "Automatisch"
 
 msgid "Check the current resume target %1 in Virtual Memory. It must be supported, active at startup and large enough for RAM."
 msgstr "Prüfen Sie das aktuelle Ziel für die Wiederaufnahme %1 unter „Virtueller Speicher“. Es muss unterstützt werden, beim Start aktiv sein und genügend Platz für den Arbeitsspeicher bieten."
+
+msgid "Slot %1 (tokens %2)"
+msgstr "Platz %1 (Token %2)"
+
+msgid "Slot %1 (unavailable)"
+msgstr "Platz %1 (nicht verfügbar)"
+
+msgid "The device or its settings changed. Refresh and inspect the volume again."
+msgstr "Das Gerät oder seine Einstellungen haben sich geändert. Aktualisieren Sie die Ansicht und prüfen Sie den Datenträger erneut."
+
+msgid "Keep an independent working passphrase. Check for a fixed startup slot."
+msgstr "Behalten Sie ein unabhängiges, funktionierendes Passwort. Prüfen Sie, ob beim Start ein fester Platz vorgegeben ist."
+
+msgid "Could not verify the passphrase for slot %1."
+msgstr "Das Passwort für Platz %1 konnte nicht bestätigt werden."
+
+msgid "Passphrase verified for slot %1."
+msgstr "Das Passwort für Platz %1 wurde bestätigt."
+
+msgid "The recovery passphrase must unlock a different slot and differ from the current passphrase."
+msgstr "Das Wiederherstellungspasswort muss einen anderen Platz entsperren und sich vom aktuellen Passwort unterscheiden."
+
+msgid "A free slot is required to add and verify a new passphrase."
+msgstr "Zum Hinzufügen und Prüfen eines neuen Passworts ist ein freier Platz erforderlich."
+
+msgid "Choose a new passphrase that does not already unlock this volume."
+msgstr "Wählen Sie ein neues Passwort, das diesen Datenträger noch nicht entsperrt."
+
+msgid "Cannot save the recovery record. No passphrases were changed."
+msgstr "Der Wiederherstellungseintrag kann nicht gespeichert werden. Es wurden keine Passwörter geändert."
+
+msgid "The change could not be confirmed. Keep the volume open. Verify the slots before restarting. An administrator can check the protected backup in %1."
+msgstr "Die Änderung konnte nicht bestätigt werden. Lassen Sie den Datenträger geöffnet. Prüfen Sie die Plätze vor dem Neustart. Die Systemverwaltung kann die geschützte Sicherung unter %1 prüfen."
+
+msgid "The change succeeded. Ask an administrator to secure the old header in %1."
+msgstr "Die Änderung war erfolgreich. Bitten Sie die Systemverwaltung, den alten LUKS-Header unter %1 zu schützen."
+
+msgid "New passphrase verified in slot %1."
+msgstr "Neues Passwort auf Platz %1 bestätigt."
+
+msgid "Removed slot %1. Recovery passphrase verified."
+msgstr "Platz %1 entfernt. Wiederherstellungspasswort bestätigt."
+
+msgid "Unknown passphrase action."
+msgstr "Unbekannte Passwortaktion."
+
+msgid "Cannot read the passphrases. No changes were made."
+msgstr "Passwörter können nicht gelesen werden. Es wurde nichts geändert."
+
+msgid "Disk Encryption"
+msgstr "Datenträgerverschlüsselung"
+
+msgid "Cannot inspect the volume. Check that the Plasma System Extensions service is installed and up to date."
+msgstr "Der Datenträger kann nicht geprüft werden. Prüfen Sie, ob der Dienst von Plasma System Extensions installiert und aktuell ist."
+
+msgid "No confirmation from the service. Check the slots before trying again."
+msgstr "Keine Bestätigung vom Dienst. Prüfen Sie die Plätze vor einem erneuten Versuch."
+
+msgid "Could not confirm the volume and its header. Refresh and check the device and UUID."
+msgstr "Der Datenträger und sein LUKS-Header konnten nicht bestätigt werden. Aktualisieren Sie die Ansicht und prüfen Sie Gerät und UUID."
+
+msgid "Manage Passphrases"
+msgstr "Passwörter verwalten"
+
+msgid "Volume"
+msgstr "Datenträger"
+
+msgid "%1 · %2 · %3 bits"
+msgstr "%1 · %2 · %3 Bit"
+
+msgid "Passphrase slots"
+msgstr "Passwortplätze"
+
+msgid "None"
+msgstr "Keine"
+
+msgid "Free slots"
+msgstr "Freie Plätze"
+
+msgid "Reserved"
+msgstr "Reserviert"
+
+msgid "Recovery"
+msgstr "Wiederherstellung"
+
+msgid "Startup may require a fixed slot. Only verification and additions are available."
+msgstr "Beim Start ist möglicherweise ein fester Platz vorgegeben. Sie können Passwörter nur prüfen und hinzufügen."
+
+msgid "You need two independent passphrases to change or remove one."
+msgstr "Zum Ändern oder Entfernen benötigen Sie zwei unabhängige Passwörter."
+
+msgid "No ordinary passphrase slots are available."
+msgstr "Es stehen keine gewöhnlichen Passwortplätze zur Verfügung."
+
+msgid "Verify passphrase"
+msgstr "Passwort prüfen"
+
+msgid "Add passphrase"
+msgstr "Passwort hinzufügen"
+
+msgid "Change passphrase"
+msgstr "Passwort ändern"
+
+msgid "Remove passphrase"
+msgstr "Passwort entfernen"
+
+msgid "&Action"
+msgstr "&Aktion"
+
+msgid "&Current slot"
+msgstr "Aktueller &Platz"
+
+msgid "Current &passphrase"
+msgstr "Aktuelles Pa&sswort"
+
+msgid "&Recovery slot"
+msgstr "Platz für die &Wiederherstellung"
+
+msgid "Recovery passp&hrase"
+msgstr "Wieder&herstellungspasswort"
+
+msgid "&New passphrase"
+msgstr "&Neues Passwort"
+
+msgid "Con&firm passphrase"
+msgstr "Passwort &bestätigen"
+
+msgid "The new passphrases do not match."
+msgstr "Die neuen Passwörter stimmen nicht überein."
+
+msgid "Enter each passphrase using 1 to 4096 UTF-8 bytes."
+msgstr "Geben Sie jedes Passwort mit 1 bis 4096 UTF-8-Bytes ein."
+
+msgid "Remove slot %1 on %2 immediately? Slot %3 will remain. Check that startup and automatic unlock do not depend on the old passphrase."
+msgstr "Platz %1 auf %2 sofort entfernen? Platz %3 bleibt erhalten. Prüfen Sie, ob der Systemstart und das automatische Entsperren ohne das alte Passwort funktionieren."
+
+msgid "The new passphrase will be verified in slot %1 first."
+msgstr "Das neue Passwort wird zuerst auf Platz %1 geprüft."
+
+msgid "Cannot send the passphrases. No changes were made."
+msgstr "Passwörter können nicht gesendet werden. Es wurde nichts geändert."
+
+msgid "Manage passphrases…"
+msgstr "Passwörter verwalten…"
+
+msgid "Passphrases"
+msgstr "Passwörter"
+
+msgid "Cannot identify a unique device. Check the UUID and refresh."
+msgstr "Gerät nicht eindeutig erkennbar. Prüfen Sie die UUID und aktualisieren Sie die Ansicht."
+
+msgid "Cannot confirm a separate startup passphrase. Check the boot mounts and recovery slot."
+msgstr "Ein unabhängiges Startpasswort kann nicht bestätigt werden. Prüfen Sie die Einhängepunkte für den Systemstart und den Wiederherstellungsplatz."
+
+msgid "For GRUB, use up to 254 printable ASCII characters for the new and recovery passphrases."
+msgstr "Verwenden Sie für das neue Passwort und das Wiederherstellungspasswort in GRUB höchstens 254 druckbare ASCII-Zeichen."
+
+msgid "Could not check the new passphrase against slot %1. No passphrases were changed."
+msgstr "Das neue Passwort konnte nicht mit Platz %1 verglichen werden. Es wurden keine Passwörter geändert."
+
+msgid "Cannot prepare a GRUB passphrase. No passphrases were changed."
+msgstr "Ein GRUB-Passwort konnte nicht vorbereitet werden. Es wurden keine Passwörter geändert."
+
+msgid "Startup"
+msgstr "Systemstart"
+
+msgid "Cannot trace the boot files. Check the boot mounts before changing or removing a passphrase."
+msgstr "Die Startdateien können nicht zugeordnet werden. Prüfen Sie die Einhängepunkte für den Systemstart, bevor Sie ein Passwort ändern oder entfernen."
+
+msgid "This volume contains boot files. No slot matches the supported GRUB settings. New passphrases may only work in Linux."
+msgstr "Dieser Datenträger enthält Startdateien. Kein Platz entspricht den unterstützten GRUB-Einstellungen. Neue Passwörter funktionieren möglicherweise nur unter Linux."
+
+msgid "Slots matching GRUB settings are %1. New passphrases use PBKDF2. Choose up to 254 printable ASCII characters you can type at startup."
+msgstr "Die Plätze %1 entsprechen den GRUB-Einstellungen. Neue Passwörter verwenden PBKDF2. Wählen Sie bis zu 254 druckbare ASCII-Zeichen, die Sie beim Systemstart eingeben können."
+
+msgid "Choose a current slot that leaves a different GRUB recovery slot, or add a spare passphrase first."
+msgstr "Wählen Sie einen aktuellen Platz, bei dem ein anderer GRUB-Platz zur Wiederherstellung bleibt, oder fügen Sie zuerst ein Ersatzpasswort hinzu."
+
+msgid "Could not check the old passphrase against slot %1. No passphrases were changed."
+msgstr "Das alte Passwort konnte nicht mit Platz %1 verglichen werden. Es wurden keine Passwörter geändert."
+
+msgid "The old passphrase still unlocks this volume using these slots — %1."
+msgstr "Das alte Passwort entsperrt diesen Datenträger weiterhin über diese Plätze — %1."
+
+msgid "Use a single line for each new and recovery passphrase."
+msgstr "Verwenden Sie für das neue Passwort und das Wiederherstellungspasswort jeweils nur eine Zeile."
+
+msgid "Cryptsetup repaired a damaged or outdated copy of the LUKS2 header."
+msgstr "Cryptsetup hat eine beschädigte oder veraltete Kopie des LUKS2-Headers repariert."

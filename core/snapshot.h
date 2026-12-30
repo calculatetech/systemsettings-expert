@@ -42,6 +42,8 @@ struct Snapshot {
     bool activityKnown = false;
 
     const Device *resolve(const QString &spec) const;
+    std::optional<bool> suppliesBoot(const Device &) const;
+    bool fixedSlot(const Device &) const;
     bool volatileSwap(const Swap &area) const;
     Swap &area(const QString &spec);
 };

@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: LGPL-2.1-or-later
 
 #include "sleep.h"
+#include "luks.h"
+#include <QDBusUnixFileDescriptor>
+#include <QDataStream>
 #include <KLocalizedString>
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -391,6 +394,26 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         return i18n("The change failed. Previous settings were retained. Check disk space, swap support and startup settings.");
     return i18n("Recovery incomplete. Check active swap and /var/lib/plasma-system-extensions/pending with an administrator before restarting.");
 }
+
+Luks::Volume volumeFor(const QString &number, const QString &uuid)
+{
+    Snapshot s;
+    scan(s, Probe());
+    const auto &e = s.evidence;
+    const auto *d = s.resolve("UUID=" + uuid);
+    struct stat st;
+    if (!d || uuid.isEmpty() || d->fs != "crypto_LUKS" || d->number != number
+        || !d->kernel.startsWith("/dev/") || s.resolve(d->path) != d
+        || lstat(QFile::encodeName(d->kernel).constData(), &st) || !S_ISBLK(st.st_mode) || st.st_uid
+        || number != QString::number(major(st.st_rdev)) + ":" + QString::number(minor(st.st_rdev))
+        || !e.blocks.error.isEmpty() || !e.commandLine.error.isEmpty() || !e.crypttab.error.isEmpty())
+        return {};
+    QByteArray context;
+    QDataStream out(&context, QIODevice::WriteOnly);
+    out << e.blocks.text << e.crypttab.text << e.commandLine.text << e.fstab.text << e.fstab.error
+        << e.grub.text << e.grub.error << e.kernelCmdline.text << e.kernelCmdline.error;
+    return {d->kernel, uuid, context, s.fixedSlot(*d), s.suppliesBoot(*d)};
+}
 }
 
 class Service : public QObject, protected QDBusContext
@@ -406,6 +429,31 @@ public:
     }
 
 public Q_SLOTS:
+    QVariantMap InspectLuks(QString number, QString uuid)
+    {
+        idle.start();
+        if (!allowed("luks.inspect"))
+            return {};
+        return Luks::inspect(volumeFor(number, uuid), "/var/lib");
+    }
+
+    QString Credential(QString number, QString uuid, QString stamp, QString action, int slot, int recovery,
+                       QDBusUnixFileDescriptor socket)
+    {
+        idle.start();
+        if (!QStringList{"verify", "add", "change", "remove"}.contains(action))
+            return i18n("Unknown passphrase action.");
+        if (!allowed("luks." + action))
+            return {};
+        Luks::Credentials keys;
+        if (!keys.receive(socket.fileDescriptor()))
+            return i18n("Cannot read the passphrases. No changes were made.");
+        const auto volume = volumeFor(number, uuid);
+        return Luks::apply(volume, "/var/lib", stamp, action, slot, recovery, keys, [&] {
+            return volumeFor(number, uuid) == volume && connection().interface()->isServiceRegistered(message().service()).value();
+        });
+    }
+
     QString Apply(QString stamp, int size, bool active, bool boot, int priority, int bootPriority, int zswap)
     {
         idle.start();

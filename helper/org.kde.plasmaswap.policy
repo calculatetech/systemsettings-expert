@@ -53,4 +53,49 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.kde.plasmaswap.luks.inspect">
+    <description>Allow the user to inspect LUKS key slots</description>
+    <message>Authentication is required to inspect LUKS key slots</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.verify">
+    <description>Allow the user to verify a LUKS passphrase</description>
+    <message>Authentication is required to verify a LUKS passphrase</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.add">
+    <description>Allow the user to add a LUKS passphrase</description>
+    <message>Authentication is required to add a LUKS passphrase</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.change">
+    <description>Allow the user to change a LUKS passphrase</description>
+    <message>Authentication is required to change a LUKS passphrase</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.remove">
+    <description>Allow the user to remove a LUKS passphrase</description>
+    <message>Authentication is required to remove a LUKS passphrase</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

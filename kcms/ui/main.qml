@@ -128,6 +128,13 @@ KCM.SimpleKCM {
                         }
                     }
                 }
+                Controls.Button {
+                    visible: !!group.modelData.luks
+                    enabled: !kcm.busy
+                    text: i18nd("plasma-system-extensions", "Manage passphrases…")
+                    icon.name: "dialog-password"
+                    onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid)
+                }
             }
         }
     }

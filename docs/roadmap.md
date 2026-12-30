@@ -10,11 +10,10 @@ No task is active.
 
 ## Planned next
 
-- ⏭ **PSE-004 · 0.4 · Manage LUKS2 credentials.** Add, verify, change and remove passphrases. Preserve an independent recovery path. Keep LUKS1 read-only.
+- ⏭ **PSE-005 · 0.5 · Recover and unlock secondary disks.** Provide recovery keys, header backups and restore, protected keyfiles and automatic mounts. Test a missing drive at boot.
 
 ## Planned later
 
-- ◻ **PSE-005 · 0.5 · Recover and unlock secondary disks.** Provide recovery keys, header backups and restore, protected keyfiles and automatic mounts. Test a missing drive at boot.
 - ◻ **PSE-006 · 0.6 · Inspect trusted boot.** Show TPM diagnostics, platform configuration registers (PCRs) and measured boot evidence. Distinguish missing hardware from denied access.
 - ◻ **PSE-007 · 0.7 · Unlock secondary volumes with a TPM.** Support an optional PIN. Verify recovery after a policy change.
 - ◻ **PSE-008 · 0.8 · Unlock boot volumes.** Enable enrollment only for verified early boot configurations. Test a recovery passphrase when the token fails.
@@ -31,6 +30,7 @@ No task is declined.
 
 ## Completed
 
+- ✅ **PSE-004 · 0.4 · Manage LUKS1 and LUKS2 credentials.** Verify, add, change and remove passphrases. Protect startup recovery slots and report automatic header repairs detected during [disk checks](testing.md#test-disk-passphrases).
 - ✅ **PSE-003 · 0.3 · Resize swap and repair resume.** Header switches reflect existing system settings. Virtual Memory supports priority repairs and managed swap resizing. Hibernation supports existing sleep settings and explains Secure Boot and lockdown. [Guest tests](testing.md#test-resizing-and-hibernation) verified resume on ext4 and Btrfs.
 - ✅ **PSE-002 · 0.2 · Set up swap.** Virtual Memory shows available methods and reuses eligible swap or suggests an editable size for a new ext4 or Btrfs file. Advanced controls activation, startup, priorities and zswap. [Test in a disposable guest](testing.md#test-the-swap-controls).
 - ✅ **PSE-001 · 0.1 · Read-only discovery.** Four searchable pages share a C++ inventory. Fixture tests show the same ext4 file on both pages, preview a stale offset correction and explain why active zram cannot hold a resume image. [Build and test](testing.md) without privileged writes.
@@ -83,7 +83,7 @@ When resizing, moving, disabling, replacing or removing a resume target, show th
 
 ## Disk Encryption
 
-- Enumerate encrypted and unencrypted storage, including root, secondary drives, LVM and nested mappings. Show LUKS version, cipher, key size, UUID, mount and unlock state, occupied and available keyslots, token associations and dependencies. Start with LUKS2 management and LUKS1 inspection.
+- Enumerate encrypted and unencrypted storage, including root, secondary drives, LVM and nested mappings. Show LUKS version, cipher, key size, UUID, mount and unlock state, occupied and available keyslots, token associations and dependencies. Support passphrase management for both LUKS1 and LUKS2.
 - Add, change, verify and remove passphrases. Generate recovery keys with explicit secure display, export and print actions. Warn about print spools and retained copies. Support protected keyfiles, FIDO2 and TPM enrollment. Back up and restore LUKS headers with device matching, explicit warnings and offline safeguards.
 - Coordinate crypttab and fstab for automatic unlock and mounting. Cover a secondary encrypted NVMe unlocked through a keyfile protected by encrypted root. Explain missing-drive behavior and avoid introducing boot dependencies unexpectedly.
 - Verify a working independent recovery credential before modifying boot-critical enrollment. Add and verify replacements before removing old credentials. Never remove the last usable unlock path. Treat header backups as sensitive. Defer in-place encryption of existing OS volumes beyond 1.0.
@@ -105,7 +105,7 @@ Use synthetic fixtures for parser and plan tests, disposable loopback images for
 - Cover no swap, zram only, multiple priorities, swap partition, ext4 file, Btrfs subvolume, encrypted LVM, ephemeral swap keys, missing secondary disk and stale offsets.
 - Exercise GRUB and systemd-boot with each supported initramfs stack. Verify boot, unlock, actual hibernate/resume and recovery passphrase fallback. Confirm the same boot ID and a surviving in-memory test process after resume.
 - Inject insufficient space, memory pressure, failed swapoff, stale device selection, authorization denial, conflicting edits, interrupted writes, failed initramfs rebuild, TPM policy mismatch and missing recovery credentials.
-- Confirm no secrets in logs or diagnostics, no unrelated configuration changes, no duplicate entries and no writes from read-only views. Test independent module installation and removal.
+- Confirm no secrets in logs or diagnostics, no unrelated configuration changes, no duplicate entries and no writes initiated by read-only views. Report detected automatic header repairs by libcryptsetup, including when the requested operation fails. Test independent module installation and removal.
 - Record supported combinations with evidence. Never label fixture-only or untested hardware configurations as production verified.
 
 ## Starting references

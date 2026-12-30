@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
+#include <QSet>
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <filesystem>
@@ -23,6 +24,7 @@ QStringList fields(QString text)
 }
 
 // systemd reads fstab with getmntent. Debian cryptroot uses printf %b.
+const QRegularExpression quotedTag(R"(^((?:PART)?(?:UUID|LABEL)=)(["'])(.*)\2$)");
 const QRegularExpression mountEscape(R"(\\(040|011|012|134|\\))");
 const QRegularExpression crypttabEscape(R"(\\(0?[0-7]{1,3}|\\))");
 
@@ -329,7 +331,6 @@ void configuredSwap(Snapshot &s)
     };
     if (!e.fstab.error.isEmpty())
         s.swapIssues << "/etc/fstab — " + e.fstab.error;
-    static const QRegularExpression quotedTag(R"(^((?:PART)?(?:UUID|LABEL)=)(["'])(.*)\2$)");
     int index = -1;
     for (const auto &line : QString::fromUtf8(e.fstabBytes.isNull() ? e.fstab.text.toUtf8() : e.fstabBytes).split('\n')) {
         ++index;
@@ -466,6 +467,144 @@ bool Device::matches(const QString &spec) const
     };
     return spec == path || spec == kernel || spec == number
         || tag("UUID", uuid) || tag("PARTUUID", partUuid) || tag("PARTLABEL", partLabel) || tag("LABEL", label);
+}
+
+std::optional<bool> Snapshot::suppliesBoot(const Device &device) const
+{
+    if (!evidence.fstab.error.isEmpty() || !storageIssues.isEmpty())
+        return std::nullopt;
+    QMap<QString, const Device *> mounts;
+    for (const auto &d : devices) {
+        for (const auto &path : d.mounts) {
+            if (path != "/" && path != "/boot" && path != "/boot/grub")
+                continue;
+            if (mounts.contains(path) && mounts[path] != &d)
+                return std::nullopt;
+            mounts.insert(path, &d);
+        }
+    }
+    for (const auto &line : evidence.fstab.text.split('\n')) {
+        const auto entry = fields(line);
+        const auto mount = QDir::cleanPath(decode(entry.value(1), mountEscape));
+        if (mount != "/boot" && mount != "/boot/grub" && (mount != "/" || mounts.contains("/boot")))
+            continue;
+        if (!mounts.contains(mount) || resolve(decode(entry.value(0).replace(quotedTag, "\\1\\3"), mountEscape)) != mounts[mount])
+            return std::nullopt;
+    }
+    QStringList paths{mounts.contains("/boot") ? "/boot" : "/"};
+    if (mounts.contains("/boot/grub"))
+        paths << "/boot/grub";
+    QList<const Device *> pending;
+    for (const auto &path : paths) {
+        const auto *source = mounts.value(path);
+        // lsblk can show the mount on just one member of a Btrfs filesystem.
+        if (!source || (source->fs == "btrfs" && !btrfsIssue(path).isEmpty()))
+            return std::nullopt;
+        pending << source;
+    }
+    QSet<const Device *> visited;
+    while (!pending.isEmpty()) {
+        auto *d = pending.takeLast();
+        if (!d || (d->parents.isEmpty() && d->type != "disk" && d->type != "part"))
+            return std::nullopt;
+        if (visited.contains(d))
+            continue;
+        visited.insert(d);
+        for (const auto &parent : d->parents)
+            pending << resolve(parent);
+    }
+    return visited.contains(&device);
+}
+
+bool Snapshot::fixedSlot(const Device &device) const
+{
+    if (!evidence.grub.error.isEmpty() || !evidence.kernelCmdline.error.isEmpty())
+        return true;
+    static const QRegularExpression pinned("key-?slot=");
+    static const QRegularExpression literalId("^[A-Za-z0-9-]+$");
+    const auto differentUuid = [&](const QString &spec) {
+        const auto prefix = QStringLiteral("/dev/disk/by-uuid/");
+        const auto id = spec.startsWith("UUID=") ? spec.mid(5)
+            : spec.startsWith(prefix) ? spec.mid(prefix.size()) : QString();
+        return literalId.match(id).hasMatch() && id.compare(device.uuid, Qt::CaseInsensitive) != 0;
+    };
+    for (const auto &line : evidence.crypttab.text.split('\n')) {
+        const auto entry = fields(line);
+        if (!entry.value(3).contains(pinned))
+            continue;
+        const auto spec = decode(entry.value(1), crypttabEscape);
+        if (differentUuid(spec))
+            continue;
+        const auto *source = resolve(spec);
+        if (!source || source == &device || resolve(entry.value(1)) == &device)
+            return true;
+    }
+    QStringList arguments = evidence.commandLine.text.simplified().split(' ', Qt::SkipEmptyParts);
+    for (const auto &line : evidence.kernelCmdline.text.split('\n'))
+        if (!line.trimmed().startsWith('#'))
+            arguments += line.simplified().split(' ', Qt::SkipEmptyParts);
+    // Read literal assignments without evaluating shell code. Quoted fragments concatenate.
+    QString setting;
+    QChar quote;
+    bool boundary = true;
+    bool compound = false;
+    for (const auto &line : evidence.grub.text.split('\n')) {
+        bool continued = false;
+        for (qsizetype i = 0; i < line.size(); ++i) {
+            const QChar c = line.at(i);
+            if (c == '\\' && quote != '\'') {
+                if (++i == line.size()) {
+                    continued = true;
+                    break;
+                }
+                setting += line.at(i);
+            } else if (!quote.isNull() && c == quote) {
+                quote = {};
+            } else if (quote.isNull() && (c == '\'' || c == '"')) {
+                quote = c;
+            } else if (quote.isNull() && c == '#' && boundary) {
+                break;
+            } else {
+                if ((quote.isNull() && QStringLiteral(";|&<>").contains(c))
+                    || (quote != '\'' && (c == '$' || c == '`')))
+                    compound = true;
+                setting += c;
+                boundary = quote.isNull() && c.isSpace();
+                continue;
+            }
+            boundary = false;
+        }
+        if (continued)
+            continue;
+        if (!quote.isNull()) {
+            setting += '\n';
+            continue;
+        }
+        if (setting.contains(pinned)) {
+            static const QRegularExpression assignment(R"(^(?:export\s+)?GRUB_CMDLINE_LINUX(?:_DEFAULT)?=)");
+            if (compound || !assignment.match(setting.trimmed()).hasMatch())
+                return true;
+            arguments += setting.section('=', 1).simplified().split(' ', Qt::SkipEmptyParts);
+        }
+        setting.clear();
+        boundary = true;
+        compound = false;
+    }
+    if (setting.contains(pinned))
+        return true;
+    for (const auto &arg : arguments) {
+        const auto options = arg.section('=', 1);
+        if (!arg.contains(pinned))
+            continue;
+        if (arg.startsWith("cryptopts=")) {
+            const auto sources = options.split(',').filter(QRegularExpression("^source="));
+            if (sources.size() == 1 && differentUuid(sources.first().mid(7)))
+                continue;
+        }
+        if (!options.contains(QRegularExpression("^[a-fA-F0-9-]{36}=")) || options.startsWith(device.uuid + '=', Qt::CaseInsensitive))
+            return true;
+    }
+    return false;
 }
 
 const Device *Snapshot::resolve(const QString &spec) const
