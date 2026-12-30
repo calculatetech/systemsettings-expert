@@ -15,7 +15,6 @@ struct Reading {
 struct Unit {
     QString path;
     Reading contents;
-    bool wanted;
 };
 
 struct Tpm {
@@ -36,17 +35,20 @@ struct Evidence {
     bool secureBootDenied = false;
     Reading grub, kernelCmdline;
     QList<Unit> units;
-    QStringList unitErrors;
+    QStringList wantedUnits, unitErrors;
     QList<Tpm> tpms;
     QString tpmError;
     QString sleepGrub, sleepInit, sleepPolicy, sleepError;
     Reading systemSleep;
     QStringList sleepModes;
-    QString rootFs, rootIdentity, newPath, fileIssue;
+    bool automaticResume = false;
+    QString rootFs, rootIdentity, newPath, newBacking, fileIssue;
     qint64 freeBytes = -1;
     int compression = -1;
     bool zramSupport = false, zramManaged = false;
     QByteArray fstabBytes;
+
+    bool allowsAutomaticResume() const;
 };
 
 struct Mapping {
@@ -55,6 +57,8 @@ struct Mapping {
     long pageSize = 0;
 };
 
+QStringList swapFields(const QString &line);
+QString btrfsTool();
 QString btrfsIssue(const QString &path);
 
 class Probe

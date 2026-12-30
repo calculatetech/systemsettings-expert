@@ -4,7 +4,9 @@
 #include "luks.h"
 #include <KLocalizedString>
 #include <QCryptographicHash>
+#include <QDataStream>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -19,6 +21,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <QTemporaryDir>
+#include <fido.h>
 #include <libcryptsetup.h>
 
 namespace {
@@ -83,10 +86,10 @@ struct RepairCheck {
     }
 };
 
-crypt_token_validate_func tpmValidator()
+crypt_token_validate_func validator(bool fido)
 {
     const auto path = QString::fromLocal8Bit(crypt_token_external_path());
-    const auto file = path + "/libcryptsetup-token-systemd-tpm2.so";
+    const auto file = path + (fido ? "/libcryptsetup-token-systemd-fido2.so" : "/libcryptsetup-token-systemd-tpm2.so");
     if (path.isEmpty() || !QFileInfo::exists(file))
         return nullptr;
     return reinterpret_cast<crypt_token_validate_func>(QLibrary::resolve(file, "cryptsetup_token_validate"));
@@ -102,10 +105,11 @@ struct Header {
 
     struct Token {
         int slot;
-        bool pin, dedicated, standard;
+        bool pin, dedicated;
     };
-    QMap<int, Token> tpm;
-    QStringList unknownTokens;
+    QMap<int, Token> tpm, fido;
+    QMap<int, QJsonObject> records;
+    QStringList unknownTokens, unknownKeys;
     bool tokenSpace = false;
 
     static bool encoded(const QJsonValue &field, bool hex)
@@ -127,20 +131,30 @@ struct Header {
                 continue;
             }
             const auto data = crypt_token_json_get(cd, id, &json) >= 0 ? QJsonDocument::fromJson(json).object() : QJsonObject{};
-            if (!data.isEmpty() && data["type"] != "systemd-tpm2")
+            records.insert(id, data);
+            const bool key = data["type"] == "systemd-fido2";
+            if (!data.isEmpty() && !key && data["type"] != "systemd-tpm2")
                 continue;
-            const auto validate = tpmValidator();
+            const auto validate = validator(key);
             const auto slotsArray = data["keyslots"].toArray();
             bool ok = false;
             const int slot = slotsArray.at(0).toString().toInt(&ok);
             const auto pcrs = data["tpm2-pcrs"].toArray();
-            if (!json || (validate && validate(cd, json) != 0) || !ok || !bound.contains(slot) || crypt_token_is_assigned(cd, id, slot)
-                || (data.contains("tpm2-pin") && !data["tpm2-pin"].isBool())
-                || !encoded(data["tpm2-blob"], false) || !encoded(data["tpm2-policy-hash"], true)
-                || !data["tpm2-pcrs"].isArray() || std::any_of(pcrs.begin(), pcrs.end(), [](const QJsonValue &pcr) {
+            const auto pin = data[key ? "fido2-clientPin-required" : "tpm2-pin"];
+            const bool valid = key
+                ? pin.isBool() && data["fido2-up-required"] == true && data["fido2-uv-required"].isBool()
+                    && data["fido2-rp"] == "io.systemd.cryptsetup"
+                    && data["fido2-credential"].isString() && encoded(data["fido2-credential"], false)
+                    && data["fido2-salt"].isString() && encoded(data["fido2-salt"], false)
+                : (pin.isUndefined() || pin.isBool()) && encoded(data["tpm2-blob"], false) && encoded(data["tpm2-policy-hash"], true)
+                    && data["tpm2-pcrs"].isArray() && std::none_of(pcrs.begin(), pcrs.end(), [](const QJsonValue &pcr) {
                     return pcr.toInt(-1) < 0 || pcr.toInt() >= 24;
-                })) {
-                unknownTokens << QString::number(id);
+                });
+            if (!valid || !json || (validate && validate(cd, json) != 0) || !ok || !bound.contains(slot) || crypt_token_is_assigned(cd, id, slot)) {
+                if (key || data.isEmpty())
+                    unknownKeys << QString::number(id);
+                if (!key)
+                    unknownTokens << QString::number(id);
                 continue;
             }
             // Without the validator we can show the declared PIN, but cannot safely retire the slot.
@@ -148,8 +162,7 @@ struct Header {
             for (int other = 0; other < count; ++other)
                 if (other != id && crypt_token_is_assigned(cd, other, slot) != -ENOENT)
                     dedicated = false;
-            tpm.insert(id, {slot, data["tpm2-pin"].toBool(), dedicated,
-                            pcrs == QJsonArray{7} && data["tpm2-pcr-bank"] == "sha256"});
+            (key ? fido : tpm).insert(id, {slot, pin.toBool(), dedicated});
         }
     }
 
@@ -377,12 +390,59 @@ QString headerAction(const Luks::Volume &v, const QString &directory, const QStr
 }
 }
 
-static bool providerReady()
+void Luks::probeSecurityKey(Volume &v)
 {
-    return tpmValidator() && !access("/dev/tpmrm0", R_OK | W_OK);
+    if (!v.offline || v.root || v.boot != false || v.pinned)
+        return;
+    QProcess tool;
+    tool.start("/usr/bin/systemd-cryptenroll", {"--version"});
+    if (tool.waitForFinished(3000) && tool.exitStatus() == QProcess::NormalExit && !tool.exitCode()) {
+        const auto build = tool.readAllStandardOutput();
+        v.keyTool = build.split(' ').value(1).toInt() >= 257 && build.contains("+FIDO2");
+    }
+    fido_init(0);
+    auto devices = fido_dev_info_new(2);
+    if (!devices)
+        return;
+    size_t count = 0;
+    QByteArray path;
+    if (fido_dev_info_manifest(devices, 2, &count) == FIDO_OK && count == 1)
+        path = fido_dev_info_path(fido_dev_info_ptr(devices, 0));
+    fido_dev_info_free(&devices, 2);
+    struct stat st;
+    if (!QRegularExpression("^/dev/hidraw[0-9]+$").match(QString::fromLatin1(path)).hasMatch()
+        || lstat(path, &st) || !S_ISCHR(st.st_mode) || st.st_uid)
+        return;
+    auto dev = fido_dev_new();
+    auto info = fido_cbor_info_new();
+    if (dev && info && fido_dev_set_timeout(dev, 3000) == FIDO_OK && fido_dev_open(dev, path) == FIDO_OK) {
+        if (fido_dev_is_fido2(dev) && fido_dev_get_cbor_info(dev, info) == FIDO_OK) {
+            bool secret = false, touch = true;
+            for (size_t i = 0; i < fido_cbor_info_extensions_len(info); ++i)
+                if (!strcmp(fido_cbor_info_extensions_ptr(info)[i], "hmac-secret"))
+                    secret = true;
+            for (size_t i = 0; i < fido_cbor_info_options_len(info); ++i)
+                if (!strcmp(fido_cbor_info_options_name_ptr(info)[i], "up"))
+                    touch = fido_cbor_info_options_value_ptr(info)[i];
+            if (secret && touch) {
+                v.keyDevice = path;
+                v.keyPin = fido_dev_has_pin(dev);
+                QDataStream stamp(&v.dependencies, QIODevice::Append);
+                stamp << path << quint64(st.st_rdev) << quint64(st.st_ino) << v.keyPin;
+            }
+        }
+        fido_dev_close(dev);
+    }
+    fido_cbor_info_free(&info);
+    fido_dev_free(&dev);
 }
 
-static bool enroll(const Luks::Volume &v, const Luks::Credentials &keys)
+static bool providerReady(const Luks::Volume &v, bool fido)
+{
+    return validator(fido) && (fido ? !v.keyDevice.isEmpty() : !access("/dev/tpmrm0", R_OK | W_OK));
+}
+
+static bool enroll(const Luks::Volume &v, const Luks::Credentials &keys, bool fido, bool firmware)
 {
     // Only links to inherited descriptors can remain after a crash.
     QTemporaryDir dir("/run/pse-XXXXXX");
@@ -399,8 +459,20 @@ static bool enroll(const Luks::Volume &v, const Luks::Credentials &keys)
     };
     QFile key, code;
     const bool pin = *keys.replacement;
-    if (!dir.isValid() || !write(key, "key", keys.current) || (pin && !write(code, "cryptenroll.new-tpm2-pin", keys.replacement)))
+    if (!dir.isValid() || !write(key, "key", keys.current) || (!fido && pin && !write(code, "cryptenroll.new-tpm2-pin", keys.replacement)))
         return false;
+    const auto fifo = QFile::encodeName(dir.filePath("cryptenroll.fido2-pin"));
+    QStringList args{"--unlock-key-file=" + dir.filePath("key")};
+    if (fido) {
+        if (pin ? mkfifo(fifo, 0600) : mkdir(fifo, 0700))
+            return false;
+        args << "--fido2-device=" + QString::fromLatin1(v.keyDevice) << "--fido2-parameters-in-header=yes"
+             << "--fido2-with-user-presence=yes" << "--fido2-with-user-verification=no"
+             << (pin ? "--fido2-with-client-pin=yes" : "--fido2-with-client-pin=no");
+    } else {
+        args << "--tpm2-device=/dev/tpmrm0" << (firmware ? "--tpm2-pcrs=0:sha256+7:sha256" : "--tpm2-pcrs=7:sha256")
+             << "--tpm2-public-key=" << "--tpm2-pcrlock=" << (pin ? "--tpm2-with-pin=yes" : "--tpm2-with-pin=no");
+    }
     QProcess process;
     QProcessEnvironment env;
     env.insert("CREDENTIALS_DIRECTORY", dir.path());
@@ -408,15 +480,30 @@ static bool enroll(const Luks::Volume &v, const Luks::Credentials &keys)
     process.setStandardInputFile(QProcess::nullDevice());
     process.setStandardOutputFile(QProcess::nullDevice());
     process.setStandardErrorFile(QProcess::nullDevice());
-    process.start("/usr/bin/systemd-cryptenroll", {"--unlock-key-file=" + dir.filePath("key"),
-        "--tpm2-device=/dev/tpmrm0", "--tpm2-pcrs=7:sha256", "--tpm2-public-key=", "--tpm2-pcrlock=",
-        pin ? "--tpm2-with-pin=yes" : "--tpm2-with-pin=no", v.path});
+    process.start("/usr/bin/systemd-cryptenroll", args << v.path);
+    if (!process.waitForStarted(3000))
+        return false;
+    if (fido && pin) {
+        // cryptenroll rereads the credential on a wrong PIN. Allow exactly one read.
+        QElapsedTimer timer;
+        timer.start();
+        int fd;
+        while ((fd = open(fifo, O_WRONLY | O_NONBLOCK | O_CLOEXEC)) < 0)
+            if (errno != ENXIO || timer.hasExpired(60000) || process.waitForFinished(20))
+                return false;
+        const auto size = strlen(keys.replacement);
+        const bool sent = !unlink(fifo) && !mkdir(fifo, 0700) && ::write(fd, keys.replacement, size) == ssize_t(size);
+        close(fd);
+        if (!sent)
+            return false;
+    }
     return process.waitForFinished(120000) && process.exitStatus() == QProcess::NormalExit && !process.exitCode();
 }
 
-static int activate(crypt_device *cd, const char *name, int token, const char *pin)
+static int activate(crypt_device *cd, const char *name, int token, const char *pin, QByteArray device)
 {
-    return crypt_activate_by_token_pin(cd, name, "systemd-tpm2", token, *pin ? pin : nullptr, strlen(pin), nullptr, 0);
+    return crypt_activate_by_token_pin(cd, name, device.isEmpty() ? "systemd-tpm2" : "systemd-fido2",
+                                       token, *pin ? pin : nullptr, strlen(pin), device.isEmpty() ? nullptr : device.data(), 0);
 }
 
 QVariantMap Luks::inspect(const Volume &v, const QString &directory)
@@ -430,22 +517,41 @@ QVariantMap Luks::inspect(const Volume &v, const QString &directory)
     const auto notice = repaired ? repairNotice() : QString();
     if (stamp.isEmpty())
         return repaired ? QVariantMap{{"notice", notice}} : QVariantMap{};
-    QStringList ids, pins, removable;
-    for (auto it = header.tpm.cbegin(); it != header.tpm.cend(); ++it) {
-        const auto id = QString::number(it.key());
-        ids << id;
-        if (it->pin)
-            pins << id;
-        if (it->dedicated)
-            removable << id;
-    }
-    return {{"root", v.root}, {"bootIssue", v.bootIssue}, {"tpmIds", ids}, {"tpmPins", pins}, {"tpmRemove", removable}, {"tpmUnknown", header.unknownTokens},
-            {"tpmReady", providerReady()}, {"tpmTool", !access("/usr/bin/systemd-cryptenroll", X_OK)},
+    QVariantMap result{{"root", v.root}, {"bootIssue", v.bootIssue}, {"fidoPin", v.keyPin},
+            {"tpmTool", !access("/usr/bin/systemd-cryptenroll", X_OK)}, {"fidoTool", v.keyTool},
             {"tokenSpace", header.tokenSpace}, {"backups", archives(directory, v.uuid)}, {"offline", v.offline}, {"notice", notice}, {"stamp", stamp}, {"version", header.type}, {"available", header.free}, {"usable", header.usable},
             {"bootKnown", v.boot.has_value()}, {"boot", v.boot.value_or(false)}, {"recovery", header.recovery},
             {"reserved", header.reserved}, {"pinned", v.pinned},
             {"cipher", QString::fromLatin1(crypt_get_cipher(header.cd)) + "-" + QString::fromLatin1(crypt_get_cipher_mode(header.cd))},
             {"bits", crypt_get_volume_key_size(header.cd) * 8}};
+    for (bool key : {false, true}) {
+        const QString prefix = key ? "fido" : "tpm";
+        const auto &tokens = key ? header.fido : header.tpm;
+        QStringList ids, pins, removable, policies;
+        for (auto it = tokens.cbegin(); it != tokens.cend(); ++it) {
+            const auto id = QString::number(it.key());
+            ids << id;
+            if (it->pin)
+                pins << id;
+            if (it->dedicated)
+                removable << id;
+            if (!key) {
+                const auto record = header.records.value(it.key());
+                QStringList pcrs;
+                for (const auto &pcr : record["tpm2-pcrs"].toArray())
+                    pcrs << QString::number(pcr.toInt());
+                policies << (pcrs.isEmpty() ? i18n("No fixed PCRs") : i18n("PCRs %1 (%2)", pcrs.join(", "), record["tpm2-pcr-bank"].toString(i18n("Unknown"))));
+            }
+        }
+        result.insert(prefix + "Ids", ids);
+        result.insert(prefix + "Pins", pins);
+        result.insert(prefix + "Remove", removable);
+        result.insert(prefix + "Unknown", key ? header.unknownKeys : header.unknownTokens);
+        result.insert(prefix + "Ready", providerReady(v, key));
+        if (!key)
+            result.insert("tpmPolicies", policies);
+    }
+    return result;
 }
 
 static QString applyCredential(const Luks::Volume &v, const QString &directory, const QString &stamp, const QString &action,
@@ -459,28 +565,37 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
     if (!work.isValid() || !old.load(v) || stamp.isEmpty() || old.backup(v, work.filePath("header")) != stamp)
         return stale();
     const bool startup = action == "boot-enroll" || action == "boot-pin" || action == "boot-remove";
-    const bool setup = action == "tpm-enroll" || action == "tpm-pin" || action == "boot-enroll" || action == "boot-pin";
-    const bool forget = action == "tpm-remove" || action == "boot-remove";
-    const bool token = action == "tpm-unlock";
+    const bool fido = action == "fido-enroll" || action == "fido-remove" || action == "fido-unlock";
+    const bool setup = action == "tpm-enroll" || action == "tpm-pin" || action == "boot-enroll" || action == "boot-pin" || action == "fido-enroll";
+    const bool forget = action == "tpm-remove" || action == "boot-remove" || action == "fido-remove";
+    const bool token = action == "tpm-unlock" || action == "fido-unlock";
     const bool open = token || action == "unlock";
-    const bool tpmAction = setup || forget || open;
-    if (tpmAction) {
+    // For data TPM setup only, the optional index selects the extra PCR.
+    const bool firmware = setup && !startup && !fido && recovery == 0;
+    const auto &methods = fido ? old.fido : old.tpm;
+    if (setup || forget || open) {
+        const bool needsPin = action == "tpm-pin" || action == "boot-pin" || (fido && setup && v.keyPin);
         if (startup != v.root || (startup ? v.offline || !v.bootIssue.isEmpty() : !v.offline)
             || v.boot != false || v.pinned || old.type != CRYPT_LUKS2
             || *keys.recovery || (!token && (!*keys.current || !old.usable.contains(QString::number(slot))))
-            || ((forget || token) ? !old.tpm.contains(recovery) : recovery != -1)
-            || (token && (slot != -1 || bool(*keys.current) != old.tpm[recovery].pin))
-            || (forget && !old.tpm[recovery].dedicated)
-            || (action == "tpm-pin" || action == "boot-pin") != bool(*keys.replacement))
+            || ((forget || token) ? !methods.contains(recovery) : recovery != -1 && !firmware)
+            || (token && (slot != -1 || bool(*keys.current) != methods[recovery].pin))
+            || (forget && !methods[recovery].dedicated) || needsPin != bool(*keys.replacement))
             return stale();
         if (startup && !grubInput(keys.current))
             return i18n("Use a recovery passphrase of up to 254 printable ASCII characters for startup.");
-        if ((setup || token) && !providerReady())
-            return i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase.");
-        if (setup && (!old.tpm.isEmpty() || !old.unknownTokens.isEmpty() || old.free.isEmpty()
-                      || !old.tokenSpace || access("/usr/bin/systemd-cryptenroll", X_OK)))
-            return i18n("Setup requires a free slot, a free token and no existing TPM method.");
-        if (setup && *keys.replacement && (strlen(keys.replacement) < 4 || strlen(keys.replacement) > 64
+        if ((setup || token) && !providerReady(v, fido))
+            return fido ? i18n("Connect one compatible security key and install the systemd FIDO2 plug-in.")
+                        : i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase.");
+        if (setup && (!methods.isEmpty() || !(fido ? old.unknownKeys : old.unknownTokens).isEmpty() || old.free.isEmpty()
+                      || !old.tokenSpace || access("/usr/bin/systemd-cryptenroll", X_OK) || (fido && !v.keyTool)))
+            return i18n("Check the enrollment tool, existing unlock methods and available slots.");
+        if (fido && (setup || token)) {
+            const auto pin = QByteArrayView(token ? keys.current : keys.replacement);
+            if (pin.size() > 63 || !pin.isValidUtf8() || pin.contains('\n') || pin.contains('\r'))
+                return i18n("Enter the current security key PIN.");
+        }
+        if (!fido && setup && *keys.replacement && (strlen(keys.replacement) < 4 || strlen(keys.replacement) > 64
             || strspn(keys.replacement, "0123456789") != strlen(keys.replacement)))
             return i18n("Use 4 to 64 digits for your PIN.");
         if (open) {
@@ -488,8 +603,10 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
             const auto name = ("pse-" + v.uuid).toLatin1();
             if (!stillCurrent() || crypt_status(old.cd, name.constData()) != CRYPT_INACTIVE)
                 return stale();
-            const int result = token ? activate(old.cd, name.constData(), recovery, keys.current)
+            const int result = token ? activate(old.cd, name.constData(), recovery, keys.current, fido ? v.keyDevice : QByteArray())
                 : crypt_activate_by_passphrase(old.cd, name.constData(), slot, keys.current, strlen(keys.current), 0);
+            if (fido && result < 0)
+                return i18n("Could not unlock the drive. Check the key and PIN or use your passphrase. Too many incorrect PINs can block the key.");
             if (result < 0)
                 return token ? i18n("TPM unlock failed. Check the PIN or use your passphrase. Firmware or Secure Boot settings may have changed.")
                              : i18n("Could not unlock the drive with this passphrase.");
@@ -569,30 +686,43 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
             work.setAutoRemove(true);
             return stale();
         }
-        const auto failure = i18n("Could not confirm the TPM change. Check the unlock methods before retrying. An administrator can check the protected backup in %1.", work.path());
+        const auto failure = fido
+            ? i18n("Could not confirm the security key change. Check the drive and PIN before retrying. Too many incorrect PINs can block the key. The protected backup is in %1.", work.path())
+            : i18n("Could not confirm the TPM change. Check the unlock methods before retrying. An administrator can check the protected backup in %1.", work.path());
         if (setup) {
-            if (!enroll(v, keys))
+            if (!enroll(v, keys, fido, firmware))
                 return failure;
         } else {
-            if (crypt_keyslot_destroy(fresh.cd, fresh.tpm[recovery].slot) < 0
+            if (crypt_keyslot_destroy(fresh.cd, methods[recovery].slot) < 0
                 || crypt_token_json_set(fresh.cd, recovery, nullptr) < 0)
                 return failure;
         }
         Header check{repaired};
-        if (!check.load(v) || check.usable != old.usable || check.check(slot, keys.current) != slot
-            || check.unknownTokens != old.unknownTokens || !stillCurrent())
+        if (!check.load(v) || check.usable != old.usable || check.check(slot, keys.current) != slot || !stillCurrent())
             return failure;
+        const auto &after = fido ? check.fido : check.tpm;
+        auto expected = old.records;
         if (setup) {
-            if (check.tpm.size() != 1 || !check.tpm.first().standard || !check.tpm.first().dedicated
-                || check.tpm.first().pin != bool(*keys.replacement) || !old.inactive.contains(QString::number(check.tpm.first().slot))
-                || activate(check.cd, nullptr, check.tpm.firstKey(), keys.replacement) != check.tpm.first().slot)
+            if (after.size() != 1 || !after.first().dedicated || after.first().pin != bool(*keys.replacement)
+                || !old.inactive.contains(QString::number(after.first().slot)) || expected.contains(after.firstKey()))
                 return failure;
-        } else if (check.tpm.contains(recovery) || !check.inactive.contains(QString::number(old.tpm[recovery].slot))
-                   || check.tpm.size() != old.tpm.size() - 1) {
-            return failure;
+            const auto record = check.records.value(after.firstKey());
+            if (fido ? record["fido2-uv-required"] != false
+                     : record["tpm2-pcr-bank"] != "sha256" || record["tpm2-pcrs"].toArray() != (firmware ? QJsonArray{0, 7} : QJsonArray{7}))
+                return failure;
+            expected.insert(after.firstKey(), record);
+            if (activate(check.cd, nullptr, after.firstKey(), keys.replacement, fido ? v.keyDevice : QByteArray()) != after.first().slot)
+                return failure;
+        } else {
+            if (!check.inactive.contains(QString::number(methods[recovery].slot)))
+                return failure;
+            expected.remove(recovery);
         }
+        if (check.records != expected)
+            return failure;
         success = true;
-        auto message = setup ? i18n("TPM unlock and recovery passphrase verified.") : i18n("TPM unlock removed. Recovery passphrase verified.");
+        auto message = fido ? (setup ? i18n("Security key and recovery passphrase verified.") : i18n("Security key removed. Recovery passphrase verified."))
+                            : (setup ? i18n("TPM unlock and recovery passphrase verified.") : i18n("TPM unlock removed. Recovery passphrase verified."));
         if (startup)
             message += "\n" + i18n("Restart to test startup. Keep your recovery passphrase handy.");
         if (!work.remove())

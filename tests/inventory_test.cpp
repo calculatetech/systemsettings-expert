@@ -14,6 +14,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 #include <filesystem>
+#include <unistd.h>
 
 class Fixture : public Probe
 {
@@ -40,6 +41,11 @@ static QStringList labels(QQuickItem *item)
 static QString field(const QStringList &page, const QString &title, const QString &key)
 {
     for (int i = 0; i < page.size(); ++i) {
+        if (page[i] == title && page.value(i - 1) == "Swap area") {
+            const auto row = page.indexOf(key, i + 1);
+            if (row > i && row < page.indexOf("Hibernation support", i + 1))
+                return page.value(row + 1);
+        }
         if (page[i] != title || page.value(i + 1) != "Type")
             continue;
         for (int j = i + 1; j < page.size() && page.value(j + 1) != "Type"; ++j)
@@ -71,6 +77,10 @@ class InventoryTest : public QObject
         QSignalSpy changed(&Inventory::instance(), &Inventory::changed);
         QVERIFY(QMetaObject::invokeMethod(module ? module : hib, "refresh"));
         QTRY_VERIFY_WITH_TIMEOUT(changed.count() >= 2 && !Inventory::instance().busy(), 5000);
+        if (expand)
+            for (auto *module : {vm, hib})
+                for (auto *card : cards(module->mainUi(), "systemDetails"))
+                    card->setProperty("expanded", true);
         memory = labels(vm->mainUi());
         sleep = labels(hib->mainUi());
         if (expand)
@@ -129,6 +139,7 @@ private Q_SLOTS:
         e.resume.text = "0:0";
         e.offset.text = "0";
         e.states.text = "freeze mem disk";
+        e.sleepModes = {"platform", "shutdown"};
         e.logind.text = "challenge";
         e.crypttab.text = "safe UUID=luks-id /keys/SENTINEL luks";
     }
@@ -139,6 +150,7 @@ private Q_SLOTS:
         e.secureBoot = 1;
         e.lockdown.text = "[none] integrity confidentiality";
         e.newPath = "/fixture.swap";
+        e.newBacking = "/dev/vda1";
         e.rootFs = "ext4";
         e.freeBytes = 20LL << 30;
         refresh();
@@ -156,19 +168,31 @@ private Q_SLOTS:
         e.states.text = "freeze mem";
         refresh();
         QVERIFY(!form->property("canToggle").toBool());
-        QVERIFY(!sleep.join('|').contains("Kernel lockdown blocks"));
+        QVERIFY(!sleep.join('|').contains("Lockdown can block"));
         e.lockdown.text = "none [integrity] confidentiality";
         refresh();
-        QVERIFY(sleep.join('|').contains("Secure Boot is on. Kernel lockdown blocks"));
+        QVERIFY(sleep.join('|').contains("Secure Boot is on.") && sleep.join('|').contains("Lockdown can block"));
         QVERIFY(sleep.join('|').contains("Use Sleep for short breaks"));
         bool available = false;
         QVERIFY(QMetaObject::invokeMethod(hib, "powerSettingsAvailable", Q_RETURN_ARG(bool, available)));
         QCOMPARE(power->isVisible(), available);
+        e.states.text = "freeze mem disk";
+        refresh(false);
+        QVERIFY(form->property("canToggle").toBool());
+        QVERIFY(sleep.join('|').contains("offers hibernation with lockdown active"));
+        QVERIFY(!sleep.join('|').contains("Lockdown can block"));
+        e.sleepModes.clear();
+        refresh();
+        QVERIFY(!form->property("canToggle").toBool());
+        QVERIFY(sleep.join('|').contains("No usable hibernation mode"));
+        e.sleepModes = {"platform"};
         e.secureBoot = 0;
         e.lockdown.text = "none integrity [confidentiality]";
+        refresh();
+        QVERIFY(form->property("canToggle").toBool());
         e.states.text = "freeze";
         refresh();
-        QVERIFY(sleep.join('|').contains("Kernel lockdown blocks"));
+        QVERIFY(sleep.join('|').contains("Lockdown can block"));
         QVERIFY(!sleep.join('|').contains("Secure Boot is on."));
         QVERIFY(!power->isVisible());
         e.sleepGrub = Sleep::bootConfig("/pse.swap", "root-id", 32);
@@ -184,7 +208,309 @@ private Q_SLOTS:
         e.states = {{}, "Unavailable"};
         refresh();
         QVERIFY(sleep.join('|').contains("Could not check whether"));
-        QVERIFY(!sleep.join('|').contains("Kernel lockdown blocks"));
+        QVERIFY(!sleep.join('|').contains("Lockdown can block"));
+    }
+
+    void automaticResume()
+    {
+        auto &e = source.data;
+        e.automaticResume = true;
+        e.sleepError = "Boot repair unavailable";
+        e.swaps.text += "/dev/zram0 partition 8192 0 100\n";
+        e.fstabBytes = "/dev/vda2 none swap defaults 0 0\n";
+        e.fstab.text = e.fstabBytes;
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=no";
+        refresh();
+        auto *form = hib->mainUi()->findChild<QObject *>("sleepSettings");
+        QVERIFY(form && !form->property("canToggle").toBool());
+        const auto policy = [&] { return form->property("policy").toMap(); };
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=yes";
+        refresh();
+        auto *swap = vm->mainUi()->findChild<QObject *>("swapSettings");
+        QVERIFY(swap && policy()["enabled"].toBool());
+        const auto protectedDisks = [&] { return vm->property("setup").toMap()["protectAuto"].toInt(); };
+        QCOMPARE(protectedDisks(), 1);
+        e.grub.text = "GRUB_CMDLINE_LINUX=noresume";
+        refresh();
+        QVERIFY(!policy()["automatic"].toBool() && policy()["enabled"].toBool() && form->property("canToggle").toBool());
+        QVERIFY(!sleep.contains("Automatic (systemd and EFI)") && protectedDisks() == 1);
+        e.grub.text.clear();
+        refresh();
+        QVERIFY(!swap->property("enabledNow").toBool() && swap->property("atBoot").toBool());
+        swap->setProperty("enabledNow", true);
+        QVERIFY(swap->property("issue").toString().isEmpty());
+        e.units << Unit{"/etc/systemd/system/other.swap", {"[Swap]\nWhat=/other", {}}};
+        e.wantedUnits << "other.swap";
+        refresh();
+        QCOMPARE(protectedDisks(), 2);
+        swap->setProperty("enabledNow", true);
+        QVERIFY(swap->property("issue").toString().contains("Check Hibernation before adding"));
+        e.units.clear();
+        e.wantedUnits.clear();
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=no\nAllowHybridSleep=yes";
+        refresh();
+        QVERIFY(!policy()["enabled"].toBool() && protectedDisks() == 1);
+        e.systemSleep.text = "[Sleep]";
+        e.logind = {"na", {}};
+        refresh();
+        QVERIFY(policy()["enabled"].toBool() && policy()["path"].toString().isEmpty());
+        QVERIFY(form->property("canToggle").toBool() && protectedDisks() == 1);
+        e.swaps.text += "/dev/vda2 partition 4096 0 4\n";
+        refresh();
+        QVERIFY(!form->property("canToggle").toBool());
+        QVERIFY(policy()["error"].toString().isEmpty() && !form->property("storageIssue").toString().isEmpty());
+        QVERIFY(!sleep.join('|').contains("supports EFI resume"));
+        QVERIFY(!vm->property("setup").toMap()["protectAuto"].toBool());
+        QVERIFY(sleep.contains("Automatic (systemd and EFI)"));
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=yes";
+        e.offset.text = "42";
+        refresh();
+        QVERIFY(!policy()["automatic"].toBool() && !sleep.contains("Automatic (systemd and EFI)"));
+        QVERIFY(sleep.join('|').contains("A resume offset needs a device"));
+        QVERIFY(policy()["enabled"].toBool() && policy()["path"].toString().isEmpty());
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        e.offset = {"0", "Permission denied"};
+        refresh();
+        QVERIFY(!policy()["automatic"].toBool() && !sleep.contains("Automatic (systemd and EFI)"));
+        QVERIFY(sleep.join('|').contains("Check device identity"));
+        QVERIFY(policy()["enabled"].toBool() && form->property("canToggle").toBool());
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=no";
+        refresh();
+        QVERIFY(!policy()["enabled"].toBool() && !vm->property("setup").toMap()["protectAuto"].toBool());
+        e.systemSleep.text = "[Sleep]";
+        e.offset.error.clear();
+        e.swaps.text.replace("partition 4096", "partition 8192");
+        refresh();
+        QVERIFY(form->property("canToggle").toBool() && policy()["enabled"].toBool());
+        const auto unavailable = policy()["warning"].toString();
+        QVERIFY(!policy()["canRequest"].toBool() && unavailable.contains("cannot hibernate right now"));
+        e.systemSleep.text += "\nAllowSuspend=maybe";
+        refresh();
+        const auto warning = policy()["warning"].toString();
+        QVERIFY(warning.contains("Check existing systemd sleep overrides") && warning.contains(unavailable));
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=no";
+        refresh();
+        QVERIFY(form->property("canToggle").toBool());
+        QCOMPARE(policy()["path"].toString(), "/dev/vda2");
+        QVERIFY(policy()["automatic"].toBool() && policy()["policyOnly"].toBool());
+        QVERIFY(!form->property("enabledNow").toBool() && !policy()["pending"].toBool());
+        QVERIFY(sleep.join('|').contains("supports EFI resume"));
+        const auto startup = e.fstabBytes;
+        e.fstabBytes = startup + "/other none swap defaults 0 0\n";
+        e.fstab.text = e.fstabBytes;
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && !form->property("canToggle").toBool());
+        QVERIFY(form->property("storageIssue").toString().contains("now and at startup"));
+        e.fstabBytes = startup + "/other none swap noauto 0 0\n";
+        e.fstab.text = e.fstabBytes;
+        refresh();
+        QVERIFY(policy()["path"] == "/dev/vda2" && form->property("canToggle").toBool());
+        const auto manualStamp = policy()["stamp"];
+        const auto manual = e.fstabBytes;
+        for (const auto option : {"requires", "wants", "onfailure", "after"}) {
+            e.fstabBytes = manual + "tmpfs /data tmpfs size=1m,x-systemd." + option + "=other.swap 0 0\n";
+            e.fstab.text = e.fstabBytes;
+            refresh();
+            const bool requested = QByteArrayView(option) != "after";
+            QCOMPARE(policy()["path"].toString().isEmpty(), requested);
+            QCOMPARE(field(memory, "/other", "Configuration").contains("requested by another unit"), requested);
+        }
+        e.fstabBytes = manual;
+        e.fstab.text = manual;
+        e.wantedUnits << "%i.swap";
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && !form->property("canToggle").toBool());
+        QVERIFY(field(memory, "/other", "Configuration").contains("startup unknown"));
+        for (const auto &choice : vm->property("setup").toMap()["choices"].toList())
+            QVERIFY(choice.toMap()["path"] != "/dev/vda2" && choice.toMap()["path"] != "/other");
+        e.wantedUnits.clear();
+        e.wantedUnits << "other.swap";
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && !form->property("canToggle").toBool());
+        QVERIFY(policy()["stamp"] != manualStamp);
+        QVERIFY(field(memory, "/other", "Configuration").contains("requested by another unit"));
+        e.units << Unit{"/etc/systemd/system/other.swap", {"[Swap]\nWhat=/other", {}}};
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && !form->property("canToggle").toBool());
+        e.units.first().path = "/run/systemd/generator/other.swap";
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && !form->property("canToggle").toBool());
+        e.wantedUnits.clear();
+        refresh();
+        QVERIFY(policy()["path"] == "/dev/vda2" && form->property("canToggle").toBool());
+        e.units.clear();
+        e.fstabBytes = "";
+        e.fstab.text.clear();
+        refresh();
+        QVERIFY(form->property("area").isNull() && !sleep.join('|').contains("supports EFI resume"));
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=yes";
+        refresh();
+        QCOMPARE(protectedDisks(), 1);
+        QVERIFY(swap->property("enabledNow").toBool() && !swap->property("atBoot").toBool());
+        swap->setProperty("atBoot", true);
+        QVERIFY(swap->property("changed").toBool() && swap->property("issue").toString().isEmpty());
+        swap->setProperty("enabledNow", false);
+        QVERIFY(!swap->property("issue").toString().isEmpty());
+        e.fstabBytes = "/other none swap noauto,auto 0 0\n";
+        e.fstab.text = e.fstabBytes;
+        refresh();
+        QCOMPARE(protectedDisks(), 2);
+        swap->setProperty("atBoot", true);
+        QVERIFY(swap->property("issue").toString().contains("Check Hibernation before adding"));
+        e.fstabBytes = "/other none swap auto,noauto 0 0\n";
+        e.fstab.text = e.fstabBytes;
+        refresh();
+        QCOMPARE(protectedDisks(), 1);
+        swap->setProperty("atBoot", true);
+        QVERIFY(swap->property("issue").toString().isEmpty());
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=no";
+        e.fstabBytes = startup;
+        e.fstab.text = startup;
+        e.initResume.error = "Permission denied";
+        refresh();
+        QVERIFY(!form->property("canToggle").toBool() && !sleep.join('|').contains("supports EFI resume"));
+        e.initResume.error.clear();
+        e.logind = {{}, "Permission denied"};
+        e.systemSleep.text = "[Sleep]\n# AllowHibernation=yes";
+        refresh();
+        QVERIFY(!form->property("canToggle").toBool() && !form->property("enabledNow").toBool());
+        QVERIFY(policy()["error"].toString().contains("Administrator"));
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        const auto states = e.states;
+        const auto modes = e.sleepModes;
+        const auto denied = e.logind;
+        for (const auto &response : {Reading{"na", {}}, denied}) {
+            e.logind = response;
+            e.states = {{}, "Permission denied"};
+            refresh();
+            QVERIFY(!policy()["supported"].toBool() && protectedDisks() == 1);
+            e.states = states;
+            e.sleepModes.clear();
+            refresh();
+            QVERIFY(!policy()["supported"].toBool() && protectedDisks() == 1);
+            e.states.text = "freeze mem";
+            refresh();
+            QCOMPARE(protectedDisks(), 0);
+            e.states = states;
+            e.sleepModes = modes;
+        }
+        const auto singleDisk = e.swaps.text;
+        e.swaps.text += "/unknown file 4096 0 30\n";
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && policy()["error"].toString().contains("Administrator"));
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        e.logind = {"na", {}};
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && policy()["error"].toString().isEmpty());
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        e.swaps.text = singleDisk;
+        e.logind = {"challenge", {}};
+        refresh();
+        QVERIFY(form->property("enabledNow").toBool() && !form->property("canTest").toBool());
+        e.logind = {"no", {}};
+        refresh();
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=no";
+        refresh();
+        QVERIFY(form->property("canToggle").toBool() && !form->property("enabledNow").toBool());
+        QVERIFY(!vm->property("setup").toMap()["protectAuto"].toBool());
+        const auto disabled = e.systemSleep.text;
+        for (const QString key : {"AllowHybridSleep", "AllowSuspendThenHibernate"}) {
+            e.systemSleep.text = disabled + "\n" + key + "=on\nAllowSuspend=maybe";
+            refresh();
+            const auto guarded = vm->property("setup").toMap();
+            QVERIFY(!policy()["enabled"].toBool() && guarded["protectAuto"].toBool());
+            QVERIFY(policy()["warning"].toString().contains("Check existing systemd sleep overrides"));
+            QVERIFY(policy()["warning"].toString().contains("still needs swap"));
+            QVERIFY(guarded["choices"].toList().first().toMap()["guarded"].toBool());
+            e.systemSleep.text += "\n" + key + "=no";
+            refresh();
+            QVERIFY(!vm->property("setup").toMap()["protectAuto"].toBool());
+        }
+        e.systemSleep.text = disabled;
+        refresh();
+        const auto stamp = policy()["stamp"];
+        e.logind = {"na", {}};
+        e.sleepPolicy = Sleep::policyConfig(true, 90, {});
+        e.systemSleep.text += "\n" + Sleep::policyBlock(e);
+        refresh();
+        QVERIFY(policy()["stamp"] != stamp && policy()["error"].toString().isEmpty());
+        QVERIFY(form->property("enabledNow").toBool() && !form->property("canTest").toBool());
+        QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        QCOMPARE(form->property("minutes").toInt(), 90);
+        const auto savedStamp = policy()["stamp"];
+        const auto checkSavedPolicy = [&] {
+            refresh();
+            QVERIFY(policy()["policyOnly"].toBool() && !policy()["automatic"].toBool());
+            QVERIFY(policy()["enabled"].toBool() && policy()["stamp"] != savedStamp);
+            QVERIFY(form->property("canToggle").toBool() && !form->property("canTest").toBool());
+            QVERIFY(form->property("area").isNull() && !form->property("changed").toBool());
+            QVERIFY(form->property("storageIssue").toString().contains("Check the boot settings"));
+            QVERIFY(!form->property("storageIssue").toString().contains("now and at startup"));
+            QVERIFY(vm->property("setup").toMap()["protectAuto"].toBool());
+        };
+        e.automaticResume = false;
+        checkSavedPolicy();
+        e.automaticResume = true;
+        e.offset.text = "42";
+        checkSavedPolicy();
+        e.offset = {"0", "Permission denied"};
+        checkSavedPolicy();
+        e.offset.error.clear();
+        const auto commandLine = e.commandLine.text;
+        e.commandLine.text += " noresume";
+        checkSavedPolicy();
+        e.commandLine.text = commandLine;
+        refresh();
+        QVERIFY(policy()["automatic"].toBool() && policy()["stamp"] == savedStamp);
+        e.systemSleep.error = "Permission denied";
+        refresh();
+        QVERIFY(policy()["unknown"].toBool());
+        const auto setup = vm->property("setup").toMap();
+        QVERIFY(setup["protectAuto"].toBool());
+        QVERIFY(setup["choices"].toList().first().toMap()["guarded"].toBool());
+        e.systemSleep.error.clear();
+        const auto previous = e.swaps.text;
+        e.swaps.text += "/unknown file 4096 0 30\n";
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty());
+        QVERIFY(form->property("canToggle").toBool() && form->property("enabledNow").toBool());
+        QVERIFY(form->property("area").isNull() && !form->property("canTest").toBool());
+        QVERIFY(!form->property("changed").toBool() && !hib->needsSave());
+        form->setProperty("enabledNow", false);
+        QVERIFY(form->property("changed").toBool());
+        e.swaps.text = previous;
+        e.systemSleep.text.clear();
+        e.sleepPolicy = {};
+        e.commandLine.text += " noresume";
+        refresh();
+        QVERIFY(!policy()["automatic"].toBool() && !form->property("canToggle").toBool());
+        e.commandLine.text = "quiet";
+        e.fstabBytes.clear();
+        e.fstab.text.clear();
+        e.swaps.text = "Filename Type Size Used Priority\n/dev/mapper/vg-swap partition 8192 0 4\n";
+        e.crypttab.text = "safe UUID=luks-id /dev/urandom swap";
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty());
+        QVERIFY(!form->property("canTest").toBool());
+
+        e.swaps.text = "Filename Type Size Used Priority\n/swap file 8192 0 4\n";
+        e.systemSleep.text = "[Sleep]\nAllowHibernation=no";
+        auto &mapping = source.mappings["/swap"];
+        mapping = {"/dev/vda1", "ext4", {{}, "Permission denied"}, 4096};
+        refresh();
+        QVERIFY(policy()["path"].toString().isEmpty() && !form->property("canToggle").toBool());
+        QVERIFY(form->property("storageIssue").toString().contains("Check as Administrator"));
+        mapping.position = {"42", {}};
+        refresh();
+        QVERIFY(policy()["uuid"].toString().isEmpty());
+        QVERIFY(form->property("storageIssue").toString().contains("page-aligned"));
+        mapping.position = {"8192", {}};
+        refresh();
+        QCOMPARE(policy()["path"].toString(), "/swap");
+        QCOMPARE(policy()["offset"].toString(), "2");
     }
 
     void externalSleep()
@@ -329,10 +655,12 @@ private Q_SLOTS:
         e.resume.text = "8:1";
         e.offset.text = "32";
         source.mappings["/swap file"].position = {{}, "Permission denied"};
-        refresh();
+        refresh(false);
+        QCOMPARE(sleep.count("/swap file"), 1);
+        QVERIFY(!sleep.contains("Physical offset (pages)"));
         QVERIFY(form->property("enabledNow").toBool());
         QCOMPARE(form->property("policy").toMap()["offset"].toString(), "32");
-        QVERIFY(sleep.join('|').contains("file location could not be checked (Permission denied)"));
+        QVERIFY(sleep.contains("Permission denied") && sleep.join('|').contains("Check as Administrator to verify the swap file"));
         e.swaps.text += "/second file 4096 0 2\n";
         source.mappings["/second"] = source.mappings["/swap file"];
         refresh();
@@ -490,7 +818,9 @@ private Q_SLOTS:
     void swapSetupControls()
     {
         auto &e = source.data;
-        e.blocks.text = R"({"blockdevices":[{"name":"/dev/vda","maj:min":"8:0","type":"disk","fstype":null,"pttype":"gpt","size":21474836480,"children":[{"name":"/dev/vda1","maj:min":"8:1","type":"part","fstype":"ext4","start":2048,"size":21472739328}]}]})";
+        const auto devices = e.blocks.text;
+        e.blocks.text = R"({"blockdevices":[{"name":"/dev/vda","maj:min":"8:0","type":"disk","fstype":null,"pttype":"gpt","size":21474836480,"children":[{"name":"/dev/vda1","maj:min":"8:1","type":"part","fstype":"ext4","uuid":"root-id","start":2048,"size":21472739328}]}]})";
+        e.newBacking = "/dev/vda1";
         e.memory.text = "MemTotal: 16777216 kB\nMemAvailable: 4194304 kB\nSwapTotal: 0 kB\nSwapFree: 0 kB";
         e.newPath = "/fixture.swap";
         e.rootFs = "ext4";
@@ -550,6 +880,24 @@ private Q_SLOTS:
         QVERIFY(!canStopSwap(512LL << 20, 1));
         QVERIFY(canStopSwap(1LL << 30, 512LL << 20));
         QVERIFY(!canStopSwap(-1, 0));
+
+        e.freeBytes = 20LL << 30;
+        e.newPath = "/var/pse.swap";
+        e.newBacking = "/dev/mapper/safe";
+        e.blocks.text = devices;
+        e.blocks.text.replace(R"("fstype":"LVM2_member")", R"("fstype":"ext4","uuid":"private","mountpoints":["/var"])");
+        refresh();
+        QVERIFY(view["choices"].toList().last().toMap()["create"].toBool());
+        QVERIFY(!sleepForm->property("canToggle").toBool() && sleepForm->property("area").isNull());
+        e.blocks.text.replace(R"(["/var"])", R"(["/","/var"])");
+        refresh();
+        QVERIFY(sleepForm->property("canToggle").toBool());
+        e.blocks.text.replace("private", "root-id");
+        refresh();
+        QVERIFY(!sleepForm->property("canToggle").toBool());
+        e.newBacking.clear();
+        refresh();
+        QVERIFY(!sleepForm->property("canToggle").toBool());
     }
 
     void swapOwnership()
@@ -590,13 +938,15 @@ private Q_SLOTS:
         vm->defaults();
         QVERIFY(!vm->mainUi()->findChild<QObject *>("swapSettings")->property("enabledNow").toBool());
         e.zramManaged = false;
-        e.units << Unit{"/etc/systemd/system/dev-zram0.swap", {"[Swap]\nWhat=/dev/zram0", {}}, true};
+        e.units << Unit{"/etc/systemd/system/dev-zram0.swap", {"[Swap]\nWhat=/dev/zram0", {}}};
+        e.wantedUnits << "dev-zram0.swap";
         refresh();
         QVERIFY(view["zram"].toBool());
         QVERIFY(!view["active"].toBool());
         vm->defaults();
         QVERIFY(!vm->mainUi()->findChild<QObject *>("swapSettings")->property("enabledNow").toBool());
         e.units.clear();
+        e.wantedUnits.clear();
         e.fstabBytes = "UUID=first none swap defaults 0 0\n";
         e.fstab.text = QString::fromUtf8(e.fstabBytes);
         e.initResume.text = "   # RESUME=UUID=first";
@@ -608,6 +958,19 @@ private Q_SLOTS:
         refresh();
         QVERIFY(view["block"].toString().contains("Permission denied"));
         e.grub.error.clear();
+        e.commandLine.text = "quiet other=\"resume=UUID=first\"";
+        e.kernelCmdline.text = "# resume=UUID=first\nquiet -- unrelated";
+        e.grub.text = "GRUB_CMDLINE_LINUX=resume=UUID=first\nGRUB_CMDLINE_LINUX=quiet";
+        refresh();
+        QVERIFY(!view["choices"].toList().first().toMap()["guarded"].toBool());
+        e.kernelCmdline.text = "quiet -- resume=UUID=second";
+        refresh();
+        QVERIFY(view["choices"].toList().first().toMap()["guarded"].toBool());
+        e.kernelCmdline.text.clear();
+        e.grub.text = "GRUB_CMDLINE_LINUX=$bootargs";
+        refresh();
+        QVERIFY(view["choices"].toList().first().toMap()["guarded"].toBool());
+        e.grub.text.clear();
         e.commandLine.text = "# resume=UUID=first";
         refresh();
         QVERIFY(view["choices"].toList().first().toMap()["guarded"].toBool());
@@ -762,7 +1125,8 @@ private Q_SLOTS:
         e.fstab.text = "UUID=swap-id none swap noauto,pri=30 0 0\n/dev/disk/by-uuid/swap-id none swap noauto,pri=30 0 0\n"
                        "UUID=missing none swap defaults 0 0";
         e.units << Unit{"/etc/systemd/system/dev-mapper-vg\\x2dswap.swap",
-                        {"[Swap]\nWhat=/dev/mapper/vg-swap\nPriority=9\nOptions=pri=10", {}}, true};
+                        {"[Swap]\nWhat=/dev/mapper/vg-swap\nPriority=9\nOptions=pri=10", {}}};
+        e.wantedUnits << "dev-mapper-vg\\x2dswap.swap";
         e.commandLine.text += " resume=UUID=lv-id";
         refresh();
         QCOMPARE(memory.count("Active"), 2);
@@ -772,7 +1136,7 @@ private Q_SLOTS:
         QVERIFY(memory.contains("UUID=missing"));
         QVERIFY(memory.contains("42") && memory.contains("-3"));
         QVERIFY(memory.contains("fstab, manual (noauto), priority 30"));
-        QVERIFY(memory.join(' ').contains("wanted at startup), priority 10"));
+        QVERIFY(memory.join(' ').contains("(requested by another unit), priority 10"));
         QVERIFY(memory.contains("Logical volume"));
         QVERIFY(memory.join(' ').contains("persistent key configured"));
         QVERIFY(memory.join(' ').contains("Device missing"));
@@ -796,22 +1160,24 @@ private Q_SLOTS:
         e.fstab.text = originalFstab;
         e.units.first().path.replace("/etc/", "/usr/lib/");
         e.units.prepend(Unit{"/run/systemd/system/dev-mapper-vg\\x2dswap.swap",
-                             {"[Swap]\nWhat=/dev/mapper/vg-swap\nPriority=19", {}}, false});
+                             {"[Swap]\nWhat=/dev/mapper/vg-swap\nPriority=19", {}}});
         refresh();
         const auto configuration = field(memory, "/dev/mapper/vg-swap", "Configuration");
         QVERIFY(configuration.contains("(temporary), priority 19"));
-        QVERIFY(configuration.contains("(wanted at startup), priority 10"));
+        QVERIFY(configuration.contains("(requested by another unit), priority 10"));
         QCOMPARE(field(memory, "/dev/mapper/vg-swap", "Current priority"), "-3");
         e.units.removeFirst();
         e.units.append(Unit{R"(/etc/systemd/system/dev-disk-by\x2duuid-swap\x2did.swap)",
-                            {"[Swap]\nWhat=UUID=swap-id\nPriority=37", {}}, true});
+                            {"[Swap]\nWhat=UUID=swap-id\nPriority=37", {}}});
+        e.wantedUnits << e.units.last().path.section('/', -1);
         refresh();
-        QVERIFY(field(memory, "/dev/vda2", "Configuration").contains("wanted at startup), priority 37"));
+        QVERIFY(field(memory, "/dev/vda2", "Configuration").contains("(requested by another unit), priority 37"));
         e.units.last().contents.text.replace("swap-id", "other");
         refresh();
         QVERIFY(memory.join(' ').contains("Cannot identify the swap area"));
         QVERIFY(!field(memory, "/dev/vda2", "Configuration").contains("priority 37"));
         e.units.removeLast();
+        e.wantedUnits.removeLast();
         const auto complete = e.blocks.text;
         e.blocks.text.replace("\"uuid\":\"btrfs-id\"", "\"uuid\":\"swap-id\"");
         refresh();
@@ -879,7 +1245,7 @@ private Q_SLOTS:
                 QCOMPARE(field(page, "/dev/mapper/vg-swap", "Encryption"), encrypted ? "Unknown" : "No encryption detected");
         }
         e.blocks.text = QJsonDocument(QJsonObject{{"blockdevices", devices}}).toJson();
-        e.units.first().wanted = false;
+        e.wantedUnits.clear();
         e.fstab.text.replace("noauto", "auto");
         e.crypttab.text.clear();
         refresh();
@@ -910,21 +1276,23 @@ private Q_SLOTS:
         QCOMPARE(field(memory, "/swap#1", "Configuration"), "fstab, at startup, priority 7");
         QVERIFY(!memory.contains("/ignored"));
         e.swaps.text += "/swap%file file 1024 0 -6\n";
-        e.units << Unit{"/etc/systemd/system/swap\\x25file.swap", {"[Swap]\nWhat=/swap%%file", {}}, true};
+        e.units << Unit{"/etc/systemd/system/swap\\x25file.swap", {"[Swap]\nWhat=/swap%%file", {}}};
+        e.wantedUnits << "swap\\x25file.swap";
         refresh();
-        QVERIFY(field(memory, "/swap%file", "Configuration").contains("wanted at startup"));
+        QVERIFY(field(memory, "/swap%file", "Configuration").contains("(requested by another unit)"));
         QVERIFY(!memory.contains("/swap%%file") && !sleep.contains("/swap%%file"));
         e.units.last().contents.text = "[Swap]\nWhat=/swap%%%H";
         refresh();
         QVERIFY(!memory.contains("/swap%%%H") && memory.join(' ').contains("Cannot identify the swap area"));
         e.units.last().contents.text = "[Swap]\nWhat=/swap#1";
         refresh();
-        QVERIFY(!field(memory, "/swap#1", "Configuration").contains("wanted at startup"));
+        QVERIFY(!field(memory, "/swap#1", "Configuration").contains("(requested by another unit)"));
         QVERIFY(memory.join(' ').contains("Cannot identify the swap area"));
         e.units.last().contents.text = "[Swap]\nPriority=47";
         refresh();
         QVERIFY(field(memory, "/swap%file", "Configuration").endsWith("priority 47"));
         e.units.removeLast();
+        e.wantedUnits.removeLast();
         // Use a known path format for the literal fstab, /proc/swaps and unit records.
         QTemporaryDir dir("/tmp/pseXXXXXX");
         QVERIFY(dir.isValid());
@@ -959,7 +1327,8 @@ private Q_SLOTS:
         e.fstab.text += "\n" + alias + " none swap pri=11 0 0";
         e.fstab.text += "\n" + devAlias + " none swap pri=13 0 0";
         const auto unit = "tmp-" + dir.path().section('/', -1) + "-hard\\x2dlink\\x20\\x2b\\xc3\\x9c.swap";
-        e.units << Unit{"/etc/systemd/system/" + unit, {"[Swap]\nWhat=" + hardLink, {}}, true};
+        e.units << Unit{"/etc/systemd/system/" + unit, {"[Swap]\nWhat=" + hardLink, {}}};
+        e.wantedUnits << unit;
         refresh();
         const auto config = field(memory, file.fileName(), "Configuration");
         QVERIFY(config.contains("priority 11") && config.contains(unit));
@@ -1335,6 +1704,64 @@ private Q_SLOTS:
 
     void targets()
     {
+        QVERIFY(swapFields("  #/other none swap noauto 0 0").isEmpty());
+        QVERIFY(swapFields("/dev/vda /swapdata ext4 defaults 0 0 # swap").isEmpty());
+        QVERIFY(swapFields("/other none # swap").isEmpty());
+        QCOMPARE(swapFields("  /other\tnone\tswap\tnoauto 0 0 # saved").value(0), "/other");
+        QVERIFY(Sleep::kernelArguments("quiet -- resume=example").isEmpty());
+        QVERIFY(Sleep::startupArguments("quiet -- resume=example").contains("resume=example"));
+        QVERIFY(Sleep::startupArguments("quiet -- noresume").contains("noresume"));
+        QVERIFY(Sleep::startupArguments("quiet -- \"noresume").contains("noresume"));
+        QVERIFY(Sleep::startupArguments("quiet -- re'sume'=example").contains("resume=example"));
+        QVERIFY(Sleep::startupArguments("quiet -- noresume=x").isEmpty());
+        QVERIFY(Sleep::startupArguments("quiet -- other=\"x resume=example\"").contains("resume=example"));
+        QVERIFY(Sleep::startupArguments("quiet -- other=\"resume=example\"").isEmpty());
+        QCOMPARE(Sleep::kernelArguments("quiet \"noresume"), QStringList{"noresume"});
+        QCOMPARE(Sleep::kernelArguments("quiet \"nohibernate SENTINEL"), QStringList{"nohibernate"});
+        QCOMPARE(Sleep::kernelArguments("hibernate=\"noresume SENTINEL"), QStringList{"hibernate=noresume"});
+        QVERIFY(Sleep::kernelArguments("hibernate=\"nocompress").isEmpty());
+        QVERIFY(Sleep::kernelArguments("quiet -- \"noresume").isEmpty());
+        QVERIFY(Sleep::kernelArguments("quiet other=\"resume=example noresume\"").isEmpty());
+        QCOMPARE(Sleep::kernelArguments("quiet resume=example -- noresume"), QStringList{"resume=example"});
+        QString issue;
+        QVERIFY(Sleep::startupOverrides("GRUB_CMDLINE_LINUX='quiet --'\nGRUB_CMDLINE_LINUX_DEFAULT=resume=example",
+                                        {}, issue).contains("resume=example"));
+        const QString grouped = "GRUB_CMDLINE_LINUX='quiet \"other=x resume=UUID=first\"'";
+        QVERIFY(Sleep::startupOverrides(grouped, {}, issue).contains("resume=UUID=first"));
+        QVERIFY(Sleep::startupOverrides(grouped + "\nGRUB_CMDLINE_LINUX=quiet", {}, issue).isEmpty());
+        const auto spaced = QStringLiteral("GRUB_CMDLINE_LINUX='quiet\u00a0resume=/dev/vda2'");
+        QVERIFY(Sleep::startupOverrides(spaced, {}, issue).contains("resume=/dev/vda2"));
+        QVERIFY(Sleep::startupOverrides(spaced + "\nGRUB_CMDLINE_LINUX='quiet \"other=word nohibernate\" # resume=ignored'", {}, issue).isEmpty());
+        for (const QString suffix : {"RECOVERY", "XEN_REPLACE", "XEN_REPLACE_DEFAULT"}) {
+            const auto key = "GRUB_CMDLINE_LINUX_" + suffix + '=';
+            const auto other = "GRUB_CMDLINE_LINUX_DEFAULT=quiet\n" + key + "'single resume=UUID=other'";
+            QVERIFY(Sleep::grubArguments(other, issue).isEmpty() && issue.isEmpty());
+            QVERIFY(Sleep::startupOverrides(other, {}, issue).contains("resume=UUID=other"));
+            QVERIFY(Sleep::startupOverrides(other + '\n' + key + "quiet", {}, issue).isEmpty() && issue.isEmpty());
+            const QString split = "GRUB_CMDLINE_LINUX_DEFAULT='quiet --'\n" + key;
+            QVERIFY(Sleep::startupOverrides(split + "nohibernate", {}, issue).contains("nohibernate"));
+            QVERIFY(Sleep::startupOverrides(split + "'-- nohibernate'", {}, issue).isEmpty() && issue.isEmpty());
+        }
+        const QString normal = "GRUB_CMDLINE_LINUX='quiet --'\nGRUB_CMDLINE_LINUX_DEFAULT=nohibernate\n";
+        QVERIFY(Sleep::startupOverrides(normal, {}, issue).isEmpty() && issue.isEmpty());
+        QVERIFY(Sleep::startupOverrides(normal + "GRUB_CMDLINE_LINUX_XEN_REPLACE=quiet", {}, issue).contains("nohibernate"));
+        QVERIFY(Sleep::startupOverrides(normal + "GRUB_CMDLINE_LINUX_RECOVERY=hibernate=no", {}, issue).contains("hibernate=no"));
+        QVERIFY(Sleep::grubArguments(normal + "GRUB_CMDLINE_LINUX_RECOVERY=hibernate=no", issue).isEmpty());
+        QCOMPARE(Sleep::grubArguments("GRUB_CMDLINE_LINUX=noresume", issue), QStringList{"noresume"});
+        QCOMPARE(Sleep::grubArguments("export GRUB_CMDLINE_LINUX_DEFAULT=resume=UUID=other", issue), QStringList{"resume=UUID=other"});
+        QCOMPARE(Sleep::grubArguments("GRUB_CMDLINE_LINUX=no\"res\"ume", issue), QStringList{"noresume"});
+        QVERIFY(Sleep::grubArguments("GRUB_CMDLINE_LINUX=quiet\nGRUB_CMDLINE_LINUX_DEFAULT=$extra", issue).isEmpty());
+        QVERIFY(!issue.isEmpty());
+        QVERIFY(Sleep::grubArguments("GRUB_CMDLINE_LINUX=noresume\nGRUB_CMDLINE_LINUX=quiet", issue).isEmpty());
+        QVERIFY(issue.isEmpty());
+        const auto append = Sleep::bootConfig({}, {}, 0);
+        const QString base = "GRUB_CMDLINE_LINUX=noresume\n";
+        const QString quiet = "GRUB_CMDLINE_LINUX=quiet\n";
+        QCOMPARE(Sleep::grubArguments(base + quiet + append, issue, append), QStringList{"noresume"});
+        QVERIFY(Sleep::grubArguments(base + append + '\n' + quiet, issue, append).isEmpty());
+        QCOMPARE(Sleep::grubArguments(quiet + append + "\nGRUB_CMDLINE_LINUX_DEFAULT=quiet", issue, append), QStringList{"noresume"});
+        QVERIFY(Sleep::grubArguments("GRUB_CMDLINE_LINUX='quiet --'\n" + append, issue, append).isEmpty());
+
         auto &e = source.data;
         e.swaps.text += "/dev/vda2 partition 2048 0 3\n/data/@swap/file file 4096 0 4\n";
         source.mappings["/data/@swap/file"] = {"/dev/vdb1", "btrfs", {"198122980", {}}, 4096};
@@ -1489,6 +1916,17 @@ private Q_SLOTS:
         e.grub.text = "GRUB_DISTRIBUTOR=`( . /etc/os-release; echo ${NAME} )`\nGRUB_CMDLINE_LINUX=resume=/dev/vda2";
         refresh();
         QVERIFY(sleep.contains("Target matches"));
+        const QString distributor = "GRUB_DISTRIBUTOR=$( . /etc/os-release; echo ${NAME:-Ubuntu} )";
+        e.grub.text = distributor + "\nGRUB_CMDLINE_LINUX=resume=/dev/vda2";
+        refresh();
+        QVERIFY(sleep.contains("Target matches"));
+        QCOMPARE(Sleep::grubArguments(distributor + "\n" + append, issue, append), QStringList{"noresume"});
+        QVERIFY(issue.isEmpty());
+        for (const auto line : {distributor + "; return 0\nGRUB_CMDLINE_LINUX=quiet", distributor + " return 0\nGRUB_CMDLINE_LINUX=quiet",
+                                distributor + "\nGRUB_CMDLINE_LINUX=$(echo quiet; echo noresume)"}) {
+            QVERIFY(Sleep::grubArguments(line, issue).isEmpty());
+            QVERIFY(!issue.isEmpty());
+        }
         for (const auto command : {"OTHER=x \\\nreturn;", "OTHER=x return 0", "export BEFORE=y; OTHER=x return 0",
                                    "OTHER=x >/dev/null return 0"}) {
             e.initResume.text = QStringLiteral("RESUME=none\n%1\nRESUME=UUID=swap-id").arg(command);
@@ -1864,12 +2302,14 @@ private Q_SLOTS:
         e.fstab.text = "/dev/mapper/image-lv none swap noauto,pri=13 0 0";
         check();
         QVERIFY(memory.contains("Other swap") && memory.contains("Inactive") && memory.contains("fstab, manual (noauto), priority 13"));
-        e.units << Unit{"/etc/systemd/system/dev-loop7p1.swap", {"[Swap]\nWhat=/dev/loop7p1\nPriority=23", {}}, true};
+        e.units << Unit{"/etc/systemd/system/dev-loop7p1.swap", {"[Swap]\nWhat=/dev/loop7p1\nPriority=23", {}}};
+        e.wantedUnits << "dev-loop7p1.swap";
         e.swaps.text += "/dev/mapper/image-lv partition 2048 0 42\n";
         check();
         QVERIFY(memory.contains("Active") && memory.contains("42") && memory.contains("fstab, manual (noauto), priority 13"));
-        QVERIFY(memory.contains("systemd swap unit (wanted at startup), priority 23"));
+        QVERIFY(memory.contains("systemd swap unit (requested by another unit), priority 23"));
         e.units.clear();
+        e.wantedUnits.clear();
         QCOMPARE(vm->property("setup").toMap()["active"].toInt(), 1);
         e.commandLine.text = "resume=UUID=hidden";
         refresh();
@@ -1898,7 +2338,8 @@ private Q_SLOTS:
         e.fstab.text = "/mnt/image/file none swap pri=17 0 0\n/mnt/images/file none swap defaults 0 0\n"
                        "/mnt/image/data/file none swap defaults 0 0\n/mnt/image/../disk/file none swap defaults 0 0\n"
                        "/mnt/disk/../image/file none swap pri=18 0 0";
-        e.units << Unit{"/etc/systemd/system/mnt-image-unit.swap", {"[Swap]\nWhat=/mnt/image/unit\nPriority=19", {}}, true};
+        e.units << Unit{"/etc/systemd/system/mnt-image-unit.swap", {"[Swap]\nWhat=/mnt/image/unit\nPriority=19", {}}};
+        e.wantedUnits << "mnt-image-unit.swap";
         e.rootFs = "ext4";
         e.newPath = "/pse.swap";
         e.freeBytes = 20LL << 30;
@@ -1908,14 +2349,28 @@ private Q_SLOTS:
         QVERIFY(!listed.contains("/mnt/image/unit") && !listed.contains("mnt-image-unit.swap"));
         QVERIFY(memory.contains("/mnt/images/file") && memory.contains("/mnt/image/data/file") && memory.contains("/mnt/image/../disk/file"));
         QVERIFY(memory.contains("fstab, at startup, priority 17") && memory.contains("fstab, at startup, priority 18"));
-        QVERIFY(memory.contains("systemd swap unit (wanted at startup), priority 19"));
+        QVERIFY(memory.contains("systemd swap unit (requested by another unit), priority 19"));
         QCOMPARE(vm->property("setup").toMap()["choices"].toList().size(), 1);
         QVERIFY(listed.contains("New swap file on ext4"));
         e.blocks.text.replace(R"("/","/mnt/image/data")", R"("/mnt/image/data")").replace(R"(["/mnt/image"])", R"(["/mnt/image","/"])");
         refresh();
         const auto root = vm->property("setup").toMap();
         QVERIFY(root["choices"].toList().isEmpty());
-        QVERIFY(QJsonDocument::fromVariant(root["methods"]).toJson().contains("The root filesystem is on a disk image."));
+        QVERIFY(QJsonDocument::fromVariant(root["methods"]).toJson().contains("The swap location is on a disk image."));
+        e.blocks.text.replace(R"(["/mnt/image","/"])", R"(["/var"])");
+        e.newPath = "/var/pse-swap/swapfile";
+        refresh();
+        QVERIFY(vm->property("setup").toMap()["choices"].toList().isEmpty());
+        e.blocks.text.replace(R"("/mnt/image/data")", R"("/var","/mnt/image/data")").replace("8:17", "253:48");
+        refresh();
+        QVERIFY(vm->property("setup").toMap()["choices"].toList().isEmpty());
+        e.newBacking = "/dev/loop4";
+        refresh();
+        QVERIFY(vm->property("setup").toMap()["choices"].toList().isEmpty());
+        e.newBacking = "/dev/vdb1";
+        refresh();
+        QCOMPARE(vm->property("setup").toMap()["choices"].toList().size(), 1);
+        e.newBacking.clear();
 
         QTemporaryDir base;
         QVERIFY(base.isValid());
@@ -1929,6 +2384,7 @@ private Q_SLOTS:
         e.blocks.text = R"({"blockdevices":[{"name":"/dev/loop4","maj:min":"7:4","type":"loop","fstype":"ext4","mountpoints":["MOUNT"]}]})";
         e.blocks.text.replace("MOUNT", image);
         e.units.clear();
+        e.wantedUnits.clear();
         e.fstab.text = link + "/swap none swap defaults\n" + image + "/outside/ordinary none swap defaults";
         refresh();
         QVERIFY(!memory.contains(link + "/swap") && !sleep.contains(link + "/swap"));
@@ -1946,6 +2402,24 @@ private Q_SLOTS:
     void disclosure()
     {
         auto &e = source.data;
+        e.swaps.text += "/file file 8192 0 3\n";
+        source.mappings["/file"] = {"/dev/vda1", "xfs", {"409600", {}}, 4096};
+        refresh(false);
+        QVERIFY(memory.contains("Activity") && memory.contains("Used") && !memory.contains("Identifier"));
+        QVERIFY(sleep.contains("Secure Boot") && !sleep.contains("Kernel arguments"));
+        for (auto *module : {vm, hib}) {
+            const auto groups = cards(module->mainUi(), "systemDetails");
+            QVERIFY(!groups.isEmpty());
+            for (auto *group : groups)
+                group->setProperty("expanded", true);
+            const auto visible = labels(module->mainUi());
+            QVERIFY(visible.contains("Identifier") && visible.contains("xfs"));
+            QCOMPARE(field(visible, "/file", "Physical offset (pages)"), "100");
+            for (auto *group : groups)
+                group->setProperty("expanded", false);
+            QVERIFY(!labels(module->mainUi()).contains("Identifier"));
+        }
+        e.swaps.text = "Filename Type Size Used Priority\n";
         e.blocks.text.replace(R"("uuid":"lv-id")", R"("uuid":"lv-id","mountpoints":["/data","/data","/home"],"label":"Archive")");
         e.blocks.text.replace(R"("blockdevices": [)", R"("blockdevices": [
             {"name":"/dev/mapper/standalone","maj:min":"253:9","type":"crypt","fstype":"ext4","mountpoints":["/extra"]},)");
@@ -1955,7 +2429,9 @@ private Q_SLOTS:
         QVERIFY(volumes.contains("/dev/vda3") && volumes.contains("Archive") && volumes.contains("/data, /home"));
         QVERIFY(volumes.contains("Manage encryption…") && volumes.contains("/extra"));
         QVERIFY(volumes.contains("TPM unlock…"));
+        QVERIFY(!volumes.contains("Security key…"));
         QCOMPARE(hardware.count("TPM unlock for /dev/vda3…"), 1);
+        QVERIFY(hardware.contains("/data, /home"));
         QVERIFY(!hardware.contains("TPM unlock for /dev/mapper/standalone…"));
         QVERIFY(!volumes.contains("Identifier") && !volumes.contains("Backed by"));
         for (auto *item : list) {
@@ -1983,9 +2459,21 @@ private Q_SLOTS:
         refresh(false);
         QVERIFY(volumes.contains("TPM unlock…"));
         QCOMPARE(hardware.count("TPM unlock for system drive /dev/vda…"), 1);
+        QVERIFY(!volumes.contains("Security key…"));
         e.blocks.text.replace("/dev/vda", "/dev/loop0").replace("8:0", "7:0");
         refresh(false);
         QVERIFY(!hardware.contains("Drive unlock") && !volumes.contains("TPM unlock…"));
+        e.blocks.text = R"({"blockdevices":[
+            {"name":"/dev/vda","type":"disk","maj:min":"8:0","fstype":"ext4","mountpoints":["/"]},
+            {"name":"/dev/vdb","type":"disk","maj:min":"8:1","fstype":"crypto_LUKS","uuid":"same"},
+            {"name":"/dev/vdc","type":"disk","maj:min":"8:2","fstype":"crypto_LUKS","uuid":"same"},
+            {"name":"/dev/vdd","type":"disk","maj:min":"8:3","fstype":"crypto_LUKS","uuid":"other"},
+            {"name":"/dev/vde","type":"disk","maj:min":"8:4","fstype":"crypto_LUKS","uuid":"last"}]})";
+        refresh(false);
+        QCOMPARE(volumes.count("Security key…"), 2);
+        QCOMPARE(volumes.count("Manage encryption…"), 2);
+        QCOMPARE(volumes.count("TPM unlock…"), 2);
+        QVERIFY(!hardware.contains("Security key…") && hardware.contains("TPM unlock for /dev/vde…"));
     }
 
     void tpmEvidence()

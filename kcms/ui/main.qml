@@ -53,6 +53,7 @@ KCM.SimpleKCM {
         Kirigami.Action {
             text: i18nd("plasma-system-extensions", "Refresh")
             icon.name: "view-refresh"
+            displayHint: Kirigami.DisplayHint.IconOnly
             shortcut: StandardKey.Refresh
             enabled: !kcm.busy && !kcm.needsSave
             onTriggered: kcm.refresh()
@@ -61,6 +62,8 @@ KCM.SimpleKCM {
             objectName: "checkAsAdministrator"
             text: i18nd("plasma-system-extensions", "Check as Administrator…")
             icon.name: "dialog-password"
+            displayHint: kcm.editable && page.width < Kirigami.Units.gridUnit * 32
+                ? Kirigami.DisplayHint.IconOnly : Kirigami.DisplayHint.NoPreference
             enabled: !kcm.busy && !kcm.needsSave
             onTriggered: kcm.inspectSystem()
         },
@@ -118,7 +121,8 @@ KCM.SimpleKCM {
             delegate: ColumnLayout {
                 id: group
                 property alias expanded: details.checked
-                objectName: group.modelData.registers ? "tpmDevice" : group.modelData.details ? "encryptedVolume" : ""
+                objectName: group.modelData.registers ? "tpmDevice"
+                    : group.modelData.details ? (kcm.editable ? "systemDetails" : "encryptedVolume") : ""
                 required property var modelData
                 required property int index
                 Layout.fillWidth: true
@@ -153,13 +157,23 @@ KCM.SimpleKCM {
                 }
                 Repeater {
                     model: group.modelData.drives ?? []
-                    delegate: Controls.Button {
+                    delegate: RowLayout {
+                        id: drive
                         required property var modelData
-                        icon.name: "dialog-password"
-                        text: modelData.systemDrive ? i18nd("plasma-system-extensions", "TPM unlock for system drive %1…", modelData.title)
-                                                    : i18nd("plasma-system-extensions", "TPM unlock for %1…", modelData.title)
-                        enabled: !kcm.busy
-                        onClicked: kcm.manage(modelData.title, modelData.luks.number, modelData.luks.uuid, true)
+                        Layout.fillWidth: true
+                        Controls.Button {
+                            icon.name: "dialog-password"
+                            text: drive.modelData.systemDrive ? i18nd("plasma-system-extensions", "TPM unlock for system drive %1…", drive.modelData.title)
+                                                              : i18nd("plasma-system-extensions", "TPM unlock for %1…", drive.modelData.title)
+                            enabled: !kcm.busy
+                            onClicked: kcm.manage(drive.modelData.title, drive.modelData.luks.number, drive.modelData.luks.uuid, "tpm")
+                        }
+                        Controls.Label {
+                            Layout.fillWidth: true
+                            text: drive.modelData.location ?? ""
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
                     }
                 }
                 Flow {
@@ -171,14 +185,21 @@ KCM.SimpleKCM {
                         enabled: !kcm.busy
                         text: i18nd("plasma-system-extensions", "Manage encryption…")
                         icon.name: "dialog-password"
-                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, false)
+                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, "")
                     }
                     Controls.Button {
                         visible: !!group.modelData.driveUnlock
                         enabled: !kcm.busy
                         text: i18nd("plasma-system-extensions", "TPM unlock…")
                         icon.name: "security-high"
-                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, true)
+                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, "tpm")
+                    }
+                    Controls.Button {
+                        visible: !!group.modelData.securityKey
+                        enabled: !kcm.busy
+                        text: i18nd("plasma-system-extensions", "Security key…")
+                        icon.name: "application-x-pem-key"
+                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, "fido")
                     }
                     Controls.ToolButton {
                         id: details
@@ -191,7 +212,7 @@ KCM.SimpleKCM {
                     }
                 }
                 Repeater {
-                    model: details.checked ? group.modelData.details : []
+                    model: details.checked ? (group.modelData.details ?? []) : []
                     delegate: Field {}
                 }
                 Controls.ToolButton {

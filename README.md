@@ -6,10 +6,10 @@
 - **Swap Methods** explains what your machine supports. A fully partitioned disk can still have space for a file.
 - **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
 - **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
-- **Disk Encryption** shows where each encrypted drive is mounted. Make a recovery key, back up the LUKS header or set a data drive to unlock when Linux starts.
+- **Disk Encryption** shows where each encrypted drive is mounted. Add a security key, make a recovery key or set a data drive to unlock when Linux starts.
 - **Trusted Platform Module** can unlock your system drive at startup or open a data drive. Keep the default PIN for a second check.
 
-**0.8 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
+**0.9 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
 
@@ -19,9 +19,13 @@ Choose **Refresh** to see changes made by your distribution, another tool or a t
 
 Hibernation recognizes a running system with a matching resume device and active disk swap. You can change the switch, delay and mode while keeping an existing boot target. The page checks the current file location before enabling hibernation. If it cannot identify the target safely, check the details below the controls.
 
+On some UEFI systems, Linux picks the swap area when you hibernate. If the page finds a single suitable disk target and evidence of automatic resume, it can change the sleep settings without editing boot files. Check that your startup image supports resume before relying on it. [Test a complete power-off and restore](docs/testing.md#automatic-resume) on a spare machine.
+
 ## Why is hibernation unavailable?
 
 Open **Hibernation** to check Secure Boot, kernel lockdown and the sleep states your kernel offers. Secure Boot alone does not tell you whether hibernation works. If lockdown blocks it, a larger swap file will not help. Open **Power Management** to choose Sleep for short breaks. Save your work and shut down before the battery runs out.
+
+A patched kernel can offer hibernation even under lockdown. The page checks for disk sleep and a usable hibernation mode. Leave Secure Boot on. Check with your distribution about protection for saved memory.
 
 ## When a swap file moves
 
@@ -59,6 +63,14 @@ Use your existing passphrase to set up unlock. The default asks for a PIN. Witho
 
 **Keep your passphrase.** Firmware or Secure Boot changes can prevent the chip from releasing the key. Choose **Unlock with passphrase** to recover your files. [Test recovery in a disposable VM](docs/testing.md#tpm-drive-unlock).
 
+Under **Advanced**, you can also require the current firmware measurement for a data drive. After a firmware update, you may need your passphrase to set up TPM unlock again.
+
+## Unlock a data drive with a security key
+
+Connect one FIDO2 key that supports touch and `hmac-secret`. In **Disk Encryption**, choose **Security key…** beside a locked LUKS2 data drive. Keep a working passphrase. Enter the key’s PIN if it has one and touch the key each time it flashes, including during verification. Once unlocked, open the drive in your file manager.
+
+Setup needs [systemd-cryptenroll](https://manpages.debian.org/trixie/systemd-cryptsetup/systemd-cryptenroll.1.en.html) 257 or newer and the systemd FIDO2 plugin for cryptsetup. This leaves startup settings alone. [Check recovery before removing a key](docs/testing.md#security-keys).
+
 ## Manage an encrypted drive
 
 Go to **Security & Privacy → Disk Encryption**. Find your drive by its label, size and mount points. **Show details** reveals the devices behind it. Choose **Manage encryption…** and authorize inspection. Open **Technical details** to check the UUID and key slots. A slot is a numbered place where LUKS stores an unlock method. **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
@@ -92,7 +104,7 @@ Unlock the secondary ext4 drive first. Choose **Enable automatic mounting** and 
 
 Press **F5** to refresh or **Page Up** and **Page Down** to scroll. The pages are available in English and German.
 
-## Try 0.8 without installing it
+## Try the pages without installing them
 
 On a Debian 13 Plasma desktop, run these commands from the repository root. Only the dependencies need administrator access.
 
@@ -102,7 +114,7 @@ sudo apt-get install --no-install-recommends build-essential libkf6kcmutils-bin
 sudo apt-get build-dep --no-install-recommends .
 cmake -S . -B build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr
 cmake --build build
-ctest --test-dir build -R inventory --output-on-failure
+ctest --test-dir build --output-on-failure
 ```
 
 Open the first page as your regular desktop user. Close it before opening the next one.

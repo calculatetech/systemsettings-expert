@@ -10,11 +10,11 @@ No task is active.
 
 ## Planned next
 
-- ⏭ **PSE-009 · 0.9 · Broaden support.** Add FIDO2 and advanced policies. Run failure recovery tests and validate Kubuntu 26.04.
+- ⏭ **PSE-010 · 1.0 · Prepare a release candidate.** Ship independent Debian packages and add installation paths for RPM, Arch and image-based Plasma desktops. Test upgrades and removal. Publish a support matrix and administrator instructions.
 
 ## Planned later
 
-- ◻ **PSE-010 · 1.0 · Ship independent Debian packages.** Test upgrades and removal, publish the support matrix and write administrator instructions. Consider in-place encryption of existing system volumes only after 1.0.
+Consider in-place encryption of existing system volumes only after 1.0.
 
 ## Accepted residual risk
 
@@ -26,6 +26,7 @@ No task is declined.
 
 ## Completed
 
+- ✅ **PSE-009 · 0.9 · Broaden support.** Keep the main controls visible and move details out of the way. Use FIDO2 keys or a firmware check for TPM unlock on a data drive. Manage swap on writable storage under `/var`, detect automatic EFI resume and recognize patched kernels that offer hibernation under lockdown. [Tests](testing.md#what-the-checks-showed) cover recovery, external settings and Kubuntu 26.04.
 - ✅ **PSE-008 · 0.8 · Unlock boot volumes.** Set up TPM unlock for a LUKS2 system drive on supported systemd-boot and dracut systems. [Guest tests](testing.md#system-drive-unlock) confirmed PIN and unattended startup, then passphrase recovery with a replacement TPM.
 - ✅ **PSE-007 · 0.7 · Unlock secondary volumes with a TPM.** Open a locked LUKS2 data drive from either TPM or Disk Encryption, with an optional PIN. [Guest tests](testing.md#tpm-drive-unlock) verified passphrase recovery and fresh enrollment after a PCR change.
 - ✅ **PSE-006 · 0.6 · Inspect trusted boot.** See TPM status, Secure Boot and boot log availability. Expand device details and platform configuration registers (PCRs) separately. [Test the read-only checks](testing.md#inspect-the-tpm) with and without administrator access.
@@ -39,7 +40,7 @@ No task is declined.
 
 Linux is the source of truth. Show the current settings regardless of which tool wrote them. Refresh from the system and recheck before saving. Explain invalid values and let users save corrections wherever the page can do so safely. Preserve unrelated settings and explain any specific change that cannot be made.
 
-The sections below describe the target behavior through 1.0. For current capabilities, see the [0.1 testing guide](testing.md).
+The sections below describe the design goals. For current capabilities, see the [testing guide](testing.md).
 
 Keep each page searchable by common terms such as swap, resume, LUKS, TPM and PIN. Check category IDs against installed Plasma metadata. Use native Kirigami controls, keyboard navigation, accessible labels and translations. Use Apply, Reset and Defaults for preferences. Give irreversible actions a separate confirmation.
 

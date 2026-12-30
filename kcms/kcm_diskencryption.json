@@ -6,8 +6,8 @@
         "Name[de]": "Datenträgerverschlüsselung",
         "Description[de]": "Verschlüsselte Laufwerke, Wiederherstellungsschlüssel und automatisches Einhängen verwalten"
     },
-    "X-KDE-Keywords": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,recovery,backup,mount,TPM,PIN",
+    "X-KDE-Keywords": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,recovery,backup,mount,TPM,PIN,FIDO2,security key",
     "X-KDE-System-Settings-Parent-Category": "security-privacy",
     "X-KDE-Weight": 65,
-    "X-KDE-Keywords[de]": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,recovery,backup,mount,TPM,PIN,Verschlüsselung,Festplatte,Passwort"
+    "X-KDE-Keywords[de]": "LUKS,disk,volume,cryptsetup,dm-crypt,encryption,passphrase,recovery,backup,mount,TPM,PIN,FIDO2,Sicherheitsschlüssel,Verschlüsselung,Festplatte,Passwort"
 }

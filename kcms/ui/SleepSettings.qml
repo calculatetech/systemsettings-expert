@@ -15,7 +15,7 @@ ColumnLayout {
     readonly property var dataSet: kcm.setup
     readonly property var policy: dataSet.hibernation || ({})
     readonly property var choices: (dataSet.choices || []).filter(a => policy.policyOnly ? a.eligible && a.path === policy.path : a.eligible ||
-        (a.create && !dataSet.zram && dataSet.limit >= dataSet.sleep))
+        (a.create && a.uuid && !dataSet.zram && dataSet.limit >= dataSet.sleep))
     readonly property var area: choices[index] || null
     readonly property var modes: [""].concat(policy.modes || [])
     readonly property bool canToggle: !policy.error && !dataSet.block && (!!policy.enabled || (!!policy.supported && !!area))
@@ -27,8 +27,12 @@ ColumnLayout {
     property bool invalidDelay: false
     property string mode: ""
     readonly property bool changed: enabledNow !== !!policy.enabled || (enabledNow &&
-        (!!verified || invalidDelay !== !!policy.invalidDelay || (index >= 0 && area?.path !== policy.path) || minutes !== policy.minutes || mode !== policy.mode))
-    readonly property string storageIssue: area || policy.error || policy.reason || dataSet.block ? "" : policy.policyOnly
+        (!!verified || invalidDelay !== !!policy.invalidDelay || (area && area.path !== policy.path) || minutes !== policy.minutes || mode !== policy.mode))
+    readonly property string storageIssue: area || policy.error || policy.reason || dataSet.block ? "" : policy.automatic
+        ? policy.mappingIssue || i18nd("plasma-system-extensions", "In Virtual Memory, use just one disk swap area now and at startup. It needs room for all of RAM.")
+        : policy.policyOnly && !policy.path
+        ? i18nd("plasma-system-extensions", "Cannot confirm a resume target. Check the boot settings.")
+        : policy.policyOnly
         ? i18nd("plasma-system-extensions", "Check the current resume target %1 in Virtual Memory. It must be supported, active at startup and large enough for RAM.", policy.path)
         : i18nd("plasma-system-extensions", "Enable a single disk swap area at startup large enough for RAM in Virtual Memory.")
     readonly property string issue: policy.error || dataSet.block || policy.reason || ((invalidDelay || (enabledNow && minutes !== 0)) && !policy.suspend
@@ -36,7 +40,7 @@ ColumnLayout {
         : invalidDelay ? policy.invalidDelay
         : enabledNow && !modes.includes(mode) ? i18nd("plasma-system-extensions", "The saved hibernation mode is unavailable. Select another mode or disable hibernation.")
         : storageIssue)
-    readonly property bool canTest: enabledNow && (!minutes || !!policy.suspend) && !changed && !issue && !policy.pending && !!area?.eligible
+    readonly property bool canTest: enabledNow && !policy.automatic && !!policy.canRequest && (!minutes || !!policy.suspend) && !changed && !issue && !policy.pending && !!area?.eligible
         && area.path === policy.path && area.uuid === policy.uuid
     readonly property bool pending: changed && kcm.installed && !kcm.busy
     onPendingChanged: kcm.needsSave = pending
@@ -89,8 +93,9 @@ ColumnLayout {
     Message { text: form.policy.warning || "" }
     Message { text: form.verified }
     Message {
-        text: form.policy.path
-            ? i18nd("plasma-system-extensions", "Configured target %1 · Page offset %2", form.policy.path, form.policy.offset) : ""
+        text: form.policy.automatic && form.area && !form.issue
+            ? i18nd("plasma-system-extensions", "Linux can use %1 when you hibernate. Check that the startup image supports EFI resume.", form.area.path)
+            : ""
     }
     Message {
         text: form.policy.pending ? i18nd("plasma-system-extensions", "Restart to use the new resume settings before testing hibernation.") : ""
@@ -101,6 +106,7 @@ ColumnLayout {
         enabled: form.enabledNow && !kcm.busy && !form.policy.error && !form.dataSet.block && !!form.policy.supported && form.choices.length > 0
         Controls.ComboBox {
             objectName: "resumeArea"
+            visible: !form.policy.policyOnly
             Kirigami.FormData.label: i18nd("plasma-system-extensions", "Resume from:")
             model: form.choices
             textRole: "label"
@@ -134,7 +140,15 @@ ColumnLayout {
                 }
             }
         }
+        Controls.ToolButton {
+            id: advanced
+            objectName: "sleepAdvanced"
+            text: i18nd("plasma-system-extensions", "Advanced")
+            icon.name: checked ? "arrow-down" : "arrow-right"
+            checkable: true
+        }
         Controls.ComboBox {
+            visible: advanced.checked || !form.modes.includes(form.mode)
             Kirigami.FormData.label: i18nd("plasma-system-extensions", "Hibernation mode:")
             model: [i18nd("plasma-system-extensions", "System default")].concat(form.modes.slice(1))
             currentIndex: form.modes.indexOf(form.mode)
@@ -150,7 +164,7 @@ ColumnLayout {
             }
         }
         Controls.Button {
-            visible: kcm.installed && !!form.policy.enabled
+            visible: kcm.installed && !!form.policy.enabled && !!form.policy.path && !form.policy.automatic
             enabled: form.canTest
             text: i18nd("plasma-system-extensions", "Test hibernation…")
             onClicked: kcm.testSleep()

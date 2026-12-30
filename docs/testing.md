@@ -1,8 +1,8 @@
-# Testing Plasma System Extensions 0.8
+# Testing Plasma System Extensions 0.9
 
 ## Build and test on Debian 13
 
-Follow the [build and launch instructions](../README.md#try-07-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+Follow the [build and launch instructions](../README.md#try-the-pages-without-installing-them) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
 
 ## Inspect the TPM
 
@@ -29,6 +29,17 @@ Use a disposable Debian 13 guest with a fresh software TPM 2.0, systemd-cryptset
 4. Check why the measurement changed before trusting the new state. Unmount and lock the drive, then refresh. **Remove TPM method** revokes the selected method immediately after confirmation and passphrase verification. Shared slots stay protected. Refresh and set up TPM unlock again. Try without a PIN and confirm that both unlock methods work.
 5. Repeat with an external systemd enrollment. A missing TPM should leave passphrase unlock available. An interrupted header edit can leave a protected backup under /var/lib. Check the slots before retrying. Restoring an old header can restore revoked access.
 
+On a data drive, open **Advanced** and require the current firmware. Check the SHA-256 PCR list in `cryptsetup luksDump --dump-json-metadata DEVICE`. Expect 0 and 7. In a disposable VM, extend PCR 0 in the software TPM. The firmware-bound method should fail while a method using PCR 7 alone still works. Try both variants with and without a PIN. Check that system drives keep the startup requirements below.
+
+## Security keys
+
+Use a locked LUKS2 data drive, one FIDO2 key with touch and `hmac-secret`, systemd-cryptenroll 257 or newer and the systemd FIDO2 token plugin. Back up the header and verify the passphrase before changes.
+
+1. Open **Disk Encryption → Security key…**. Cancel and compare the header. Disconnect the key and reopen the dialog. Repeat with two keys. Neither case should allow setup.
+2. Connect one key. Set up unlock, touch the key when prompted and verify the new token in the header. Reopen the dialog and unlock. Check the mapping, mount it separately and read a test file.
+3. Unmount and lock the drive. Remove the method with a working passphrase. Confirm that the passphrase and unrelated tokens still work. Repeat with a method enrolled outside the page.
+4. With a spare virtual key, test a PIN and touch together. Check the remaining attempt count before and after one incorrect PIN. It should drop by one. Recheck the header and use the correct PIN. A real key can lock after repeated failures.
+
 ## System drive unlock
 
 Use a disposable Debian 13 amd64 guest with OVMF, swtpm, systemd-boot, bootctl and systemd-cryptsetup. Take a powered-off snapshot including the TPM state. Keep the recovery passphrase outside the guest.
@@ -53,20 +64,20 @@ dpkg-buildpackage -us -uc -b
 As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
 
 ```sh
-apt-get install --no-install-recommends ../plasma-system-extensions-common_0.8.0_*.deb ../kcm-virtualmemory_0.8.0_*.deb
+apt-get install --no-install-recommends ../plasma-system-extensions-common_0.9.0_*.deb ../kcm-virtualmemory_0.9.0_*.deb
 ```
 
 For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
 
 ```sh
-apt-get install ../plasma-system-extensions-service_0.8.0_*.deb
+apt-get install ../plasma-system-extensions-service_0.9.0_*.deb
 ```
 
 For all four pages and the service, install the metapackage and its local dependencies together.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_0.8.0_*.deb ../plasma-system-extensions_0.8.0_*.deb ../plasma-system-extensions-service_0.8.0_*.deb \
-  ../kcm-virtualmemory_0.8.0_*.deb ../kcm-hibernation_0.8.0_*.deb ../kcm-disk-encryption_0.8.0_*.deb ../kcm-tpm_0.8.0_*.deb
+apt-get install ../plasma-system-extensions-common_0.9.0_*.deb ../plasma-system-extensions_0.9.0_*.deb ../plasma-system-extensions-service_0.9.0_*.deb \
+  ../kcm-virtualmemory_0.9.0_*.deb ../kcm-hibernation_0.9.0_*.deb ../kcm-disk-encryption_0.9.0_*.deb ../kcm-tpm_0.9.0_*.deb
 ```
 
 Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.
@@ -109,7 +120,47 @@ On a machine with an existing static resume device, compare the Hibernation swit
 
 For an existing target configured outside the page, Apply uses a systemd sleep override. It leaves the boot loader, initial RAM disk and swap in place. Disabling hibernation this way keeps the resume arguments for later use. Confirm the effective settings with `systemd-analyze cat-config systemd/sleep.conf`. If a later file overrides a change, the helper restores the previous settings. Changing targets or repairing the boot files in this case requires a separate boot configuration change. An offset alone cannot identify a target.
 
-Trusted Platform Module still provides inspection only. Check that refreshing picks up a changed device access permission.
+Check that refreshing Trusted Platform Module picks up a changed device permission and independently enrolled unlock methods.
+
+### Automatic resume
+
+Some [systemd installations select a target at sleep time](https://github.com/systemd/systemd/blob/v257/src/shared/hibernate-util.c). Try a UEFI guest running systemd 255 or later with writable EFI variables, a systemd startup image, its resume generator and one active disk swap area large enough for RAM. Start with no resume arguments, `0:0` in `/sys/power/resume` and zero offset. Compare the page with and without zram. A second disk target, even one too small to use, should prevent the page from picking a target.
+
+Before enabling hibernation, configure another disk area for startup and leave it inactive. The page and service should withhold automatic selection. Set the second entry to `noauto` and refresh. Selection should work again unless another unit enables the area.
+
+Apply a delay or mode and check the effective sleep settings. Compare the boot files, EFI variables and active swap before and after. The page changes sleep policy only. While enabled, check that the service refuses to retire the target or add a competing one. Disable the policy and refresh.
+
+Set `AllowHibernation=yes` outside System Settings. Try adding the first disk swap on a system with no swap and again with only zram. Then try a system with one active, root-owned swap file and no entry for it in `/etc/fstab`. As a regular user, select **Use at startup** and apply. Check that the file stays active at the same priority and starts again after a reboot.
+
+Stop the file outside the page and refresh. The page and service should allow reactivating that file and refuse to add a competing area. Also try a second area with `noauto` and a separate swap unit enabled at startup. Only the enabled unit should count as a competitor.
+
+Repeat with `AllowHibernation=no` and either `AllowHybridSleep=yes` or `AllowSuspendThenHibernate=yes`. The hibernation switch stays off. The same protection should apply until the other mode is off too.
+
+With the policy off, check that Virtual Memory allows a priority change after a later GRUB assignment replaces an earlier resume option with `quiet`. Restore the original option and try again. The page and the service should both protect the possible resume target.
+
+Repeat with `GRUB_CMDLINE_LINUX_DEFAULT='quiet "other=x resume=/dev/vdc"'`. Check the same arguments in `/etc/kernel/cmdline` and on a running guest after removing the GRUB override. Debian 13's initramfs-tools can read the word after the space inside the quotes. Keep swap protected without displaying the grouped text.
+
+With an active disk, try an [external sleep setting](https://manpages.debian.org/trixie/systemd/systemd-sleep.conf.5.en.html) that pairs `AllowHibernation=no` with `AllowHybridSleep=yes` or `AllowSuspendThenHibernate=yes`. Hibernation should show the switch off and explain why the disk is still in use. Virtual Memory should keep the disk protected until both combined modes are off.
+
+With the system default, compare [logind responses](https://manpages.debian.org/trixie/systemd/org.freedesktop.login1.5.en.html). A denied or failed permission check should keep all potential resume disks protected, even if the page cannot single one out. If hibernation is unavailable (`na`) and swap is too small, Virtual Memory should let you enlarge it. An explicit setting that enables hibernation should continue to protect the disk.
+
+Repeat with a disk large enough for RAM. An unavailable request can be temporary. Stop the area but leave it set to start at boot. Check that you can turn hibernation off and that the disk stays protected until then. When the session check fails or returns `na`, missing kernel information should also leave the disk protected. If the live resume offset is unreadable or nonzero without a target, neither the summary nor the controls should claim automatic selection.
+
+With that offset, set `AllowHibernation=yes` outside the page. The switch should stay on. Check that you cannot retire, resize or add a competing swap area. Turn the switch off and confirm that the external file and active swap stay intact. Repeat with a policy saved in the page.
+
+Try `GRUB_CMDLINE_LINUX=noresume` in a guest's GRUB defaults and `GRUB_CMDLINE_LINUX_DEFAULT=resume=UUID=other` in a drop-in. The overview and editor should agree about each conflict even without quotation marks. A later assignment of `quiet` to the same variable should clear it. An unresolved shell variable should prompt a check of the generated boot entry.
+
+With an external `AllowHibernation=yes`, add `noresume` for the next boot. The switch should stay on and the current disk should stay protected. Turn hibernation off and confirm that the page leaves the external policy and boot files intact.
+
+For GRUB boot repair, put `GRUB_CMDLINE_LINUX=quiet` in `85-local.cfg` and then move it to `zz-local.cfg`. Only the second file overrides `99-plasma-resume.cfg`. Check that the page warns before any rebuild. A later change to `GRUB_CMDLINE_LINUX_DEFAULT` alone should still allow the repair. Automatic EFI resume does not write a GRUB file.
+
+Set `GRUB_DISTRIBUTOR=$( . /etc/os-release; echo ${NAME:-Ubuntu} )` before literal kernel options. Reading the name should leave the resume status unchanged. A command substitution in the kernel options themselves should prompt a check of the generated entry.
+
+Compare `quiet -- resume=example` with `quiet resume=example` in `/etc/kernel/cmdline`. Only the second sets a kernel resume option. The [systemd resume generator](https://github.com/systemd/systemd/blob/v257/src/hibernate-resume/hibernate-resume-generator.c) can read both through the [userspace parser](https://github.com/systemd/systemd/blob/v257/src/basic/proc-cmdline.c). With a saved policy and no confirmed target, check that the page points to boot settings, keeps swap protected and offers to disable hibernation. It should not claim automatic selection or suggest adding swap.
+
+Try `quiet "noresume` with no closing quote. [Linux still reads the flag](https://github.com/torvalds/linux/blob/v6.12/lib/cmdline.c#L215-L255). The page should respect it and hide any trailing text.
+
+The installed generator cannot prove what the current startup image contains. For example, [dracut can omit resume](https://github.com/dracut-ng/dracut-ng/blob/main/modules.d/74resume/module-setup.sh). The page leaves **Test hibernation** unavailable for automatic selection. In a disposable guest, confirm that the startup image includes resume support and the matching OS identity. Enable the policy, record the boot ID and keep a process running with a random value in memory. Run `systemctl hibernate`. After a full power-off, start the guest with the same storage and EFI variables. Check the boot ID and the surviving process. A new boot ID means a cold boot.
 
 ### Test disk passphrases
 
@@ -152,7 +203,7 @@ If a write cannot be confirmed, keep the volume open and check each credential b
 
 ### Secure Boot and kernel lockdown
 
-Compare the page with `mokutil --sb-state` if available, `cat /sys/kernel/security/lockdown` and `cat /sys/power/state`. Brackets identify the active lockdown mode. Firmware status can be unknown when the machine did not boot with UEFI or the variables are inaccessible. The page uses the kernel’s actual `disk` capability to decide whether to offer hibernation.
+Compare the page with `mokutil --sb-state` if available, `cat /sys/kernel/security/lockdown` and `cat /sys/power/state`. Brackets identify the active lockdown mode. Firmware status can be unknown when the machine did not boot with UEFI or the variables are inaccessible. Under lockdown the page needs both `disk` and a supported mode in `/sys/power/disk`. A patched kernel can expose both. Compare an offered mode with `[disabled]`, missing evidence and no disk sleep. An available mode cannot prove that saved memory is protected. The desktop session must still allow a sleep request.
 
 On Debian 13 [kernel lockdown](https://manpages.debian.org/trixie/manpages/kernel_lockdown.7.en.html) can prevent the kernel from trusting a restored memory image. Disk encryption alone cannot turn this capability on. Keep Secure Boot enabled. Check with your distribution for a supported way to protect and verify hibernation images. For a short break, use **Open Power Management** when Sleep is available. Sleep needs power.
 
@@ -160,7 +211,7 @@ A Debian guest booted with `lockdown=integrity` retained `mem` and lost `disk`. 
 
 ### Supported changes and recovery
 
-The [service](../helper/main.cpp) uses a fixed new path of `/pse.swap` on ext4 or `/pse-swap/swapfile` in a separate subvolume on single-device Btrfs. Only an active private file in one of those locations can be replaced. The service checks the signature, owner, size, startup settings and available space. An inactive file without a startup entry has no verified swap identity. After disabling a temporary file, an administrator must verify it before reuse. It accepts private root-owned files directly under the root directory and the managed Btrfs file, plus existing swap partitions and LVM volumes with unique UUIDs. It checks the swap signature again before use. When adding an inactive file to startup, activate it now as well so Linux can check its allocation. Unsupported startup options, ambiguous labels, duplicate entries and external swap units can prevent changes. If a systemd swap drop-in is present, the service blocks edits because the effective settings may differ from fstab.
+The [service](../helper/main.cpp) creates `/pse.swap` on ext4 or XFS and `/pse-swap/swapfile` in a separate subvolume on single-device Btrfs. On read-only or OSTree systems it uses the corresponding location under a separately mounted, writable `/var`. Only an active private file in one of those locations can be replaced. The service checks the signature, owner, size, startup settings and available space. An inactive file without a startup entry has no verified swap identity. After disabling a temporary file, an administrator must verify it before reuse. It accepts existing private swap files under trusted root-owned directories, swap partitions and LVM volumes with unique UUIDs. It checks the swap signature again before use. When adding an inactive file to startup, activate it now as well so Linux can check its allocation. Unsupported startup options, ambiguous labels, duplicate entries and external swap units can prevent changes. If a systemd swap drop-in is present, the service blocks edits because the effective settings may differ from fstab.
 
 The [zswap cache](https://docs.kernel.org/admin-guide/mm/zswap.html) affects the whole system until reboot. The default follows [Chris Down’s guidance](https://chrisdown.name/2026/03/24/zswap-vs-zram-when-to-use-what.html) for disk swap. It leaves active and configured zram alone. Even with no active zram, an enabled zramswap or zram-config service or a device section in systemd-zram-generator configuration moves disk setup to Advanced. This conservative check can also flag a generator section that is disabled by a size expression. If you explicitly add disk swap alongside zram, check for memory pressure. Immediately before stopping swap, including during rollback, the service reads the current target usage and available RAM again. It requires enough available RAM for the used swap plus 512 MiB, without counting other swap as free RAM. Possible resume settings conservatively block swapoff or disabling startup, even when the exact target cannot be identified.
 
@@ -175,7 +226,7 @@ apt-cache policy extra-cmake-modules cmake ninja-build qt6-base-dev qt6-declarat
   libkf6kcmutils-dev libkf6i18n-dev kirigami2-dev libkirigami-dev libkf6coreaddons-dev \
   libkf6kcmutils-bin qml6-module-org-kde-kcmutils qml6-module-org-kde-kirigami \
   qml6-module-qtquick-controls qml6-module-qtquick-layouts qml6-module-qtqml-workerscript \
-  systemsettings plasma-desktop kwin-wayland util-linux btrfs-progs
+  systemsettings plasma-desktop kwin-wayland util-linux btrfs-progs libfido2-dev
 ```
 
 | Package | Trixie version checked |
@@ -216,6 +267,18 @@ grep -E '^(Name|X-KDE-System-Settings-Category)=' \
 Plasma 6.3 uses `system-administration` for System and `security-privacy` for Security & Privacy. Power Management is a page within System. Hibernation appears in that same category.
 
 ## What the checks showed
+
+In 0.9 Debian 13 and Fedora Kinoite 44 UEFI guests resumed with the same boot ID and a surviving process after systemd selected a swap file. Kinoite kept zram active alongside a 5 GiB file on ext4 under `/var` with SELinux enforcing. Both guests used direct kernel boot in QEMU without the emulated ICH9 watchdog. A Debian image with a mismatched OS identity cold-booted. The lockdown cases with disk sleep used fixtures.
+
+A separate guest tested swap creation, activation and resizing on XFS and single-device Btrfs with a read-only root and writable `/var`. With XFS on a separately unlocked LUKS volume, the file could grow from 1 to 2 GiB. The service refused to use it for resume because the volume might still be locked at startup. It also rejected a loop device and a temporary filesystem at the same mount point.
+
+On this layout, check the proposal before creating a file. Virtual Memory should offer it and Hibernation should omit it. A direct hibernation request must leave the directory, startup table and active swap untouched.
+
+In an OSTree test guest, compare an active `/var/pse.swap` on a writable root with the same file under a separate writable mount at `/var`. Both should show the active file. Only the second should offer a size control. After removing the mount, try the old resize request again. The file, swap priority and startup entry must stay unchanged.
+
+On XFS and Btrfs, compare the swap file’s SELinux label before and after a resize. The replacement must keep that label. With an unsupported extended attribute, the service should leave the original file active and remove any temporary replacement.
+
+In a Debian guest, a software TPM and a [virtual FIDO2 key](https://github.com/monperrus/tpm-fido2) exercised enrollment, unlock, removal and recovery. One incorrect PIN used one attempt. Changing PCR 0 prevented only the firmware-bound TPM method from opening the drive. Interrupted enrollments left a protected backup and the original passphrase worked. These tests used virtual devices.
 
 The 0.8 Debian 13 guest booted with a PIN and then, after removing that method and enrolling again, without input. With a fresh virtual TPM the journal recorded an unseal failure. The original passphrase opened the same filesystem and marker file. Both pages also recognized a method created by systemd-cryptenroll. These checks used offscreen Plasma modules, the service on a private D-Bus, a substitute authorization prompt and a software TPM.
 
@@ -264,14 +327,48 @@ A separate networkless QEMU/KVM guest ran the shared backend on Debian kernel 6.
 
 The [shared probe](../core/probe.cpp) reads Linux procfs and sysfs, queries logind over D-Bus and calls `lsblk` for block relationships. This works without a UDisks service. The inventory reads fstab paths using the [getmntent escape rules](https://manpages.debian.org/trixie/manpages-dev/getmntent.3.en.html) used by systemd at startup.
 
-Virtual Memory checks explicit `swap.target.wants` and `swap.target.requires` links in administrator and vendor unit directories. A link under `/run` alone cannot confirm the next startup. The page lists temporary and generated units separately from persistent settings. It cannot resolve every drop-in, generator or third-party manager.
+Virtual Memory checks persistent [systemd dependencies](https://www.freedesktop.org/software/systemd/man/latest/systemd.unit.html). It looks for links under `.wants`, `.requires` and `.upholds`, requests under `[Unit]` and targets of timers and path watchers. It checks unit files and their drop-ins. The page cannot predict when a request will run. A link under `/run` alone cannot confirm the next startup. The page lists temporary and generated units separately. It cannot predict every dependency, generator or third-party manager.
+
+Set `Unit=other.swap` under `[Timer]` in a [timer](https://www.freedesktop.org/software/systemd/man/latest/systemd.timer.html) or under `[Path]` in a [path watcher](https://manpages.debian.org/trixie/systemd/systemd.path.5.en.html). Enable and start the watcher with its condition unmet. Check `systemctl show other.swap -p TriggeredBy`. Even while the manual area is inactive, the page should protect it and withhold automatic resume selection.
+
+Try enabling a swap unit through `multi-user.target` as well as `swap.target`. Then remove the link and put `Wants=other.swap` under `[Unit]` in a persistent `multi-user.target.d` drop-in for an existing `other.swap`. Both setups should protect that area for automatic resume. An ordering instruction such as `After=other.swap` alone should leave startup status unknown.
+
+A service template can request `%i.swap` or use `%i` for the whole unit name, as in `start@other.swap.service`. The page cannot tell which instance will start. It protects both automatic and manual fstab entries from edits and withholds automatic selection if another disk area could start.
+
+In a drop-in for a specific timer instance, try `Unit=%i`. Check `Triggers` with `systemctl show`. A request by `dispatch@backup.service.timer` should leave both swap areas editable. A request by `dispatch@other.swap.timer` should protect only `other.swap`.
+
+Try `Wants=%i` in a regular `other.swap.service` and its own drop-in. With no instance, this requests nothing. The manual area should stay editable and the single startup area should remain available for automatic resume. Try `Wants=%p`, `Wants=%N%i` and `Wants=other.swap`. All three should protect just the requested area.
+
+With `Wants=%p-helper.service%i` in a regular `worker.service`, check that `systemctl show worker.service -p Wants` lists `worker-helper.service`. Also try `Wants=setup-%n` in a service template. Both requests name services. The two swap areas should remain editable.
+
+Repeat with `other.swap` generated from a `noauto` entry in fstab. Continue the `Wants=` list on the next line with a backslash. Try both LF and CRLF line endings. If `systemctl show other.swap -p WantedBy` lists the target, a direct request should still block automatic selection. Removing the request should restore the manual setting.
+
+On another mount in fstab, try [`x-systemd.requires=other.swap`](https://manpages.debian.org/trixie/systemd/systemd.mount.5.en.html) and then `x-systemd.wants=other.swap`. The manual area should be protected before and after `systemctl daemon-reload`. Compare `RequiredBy` and `WantedBy` on the swap unit. The page also respects a request to start it on failure with `x-systemd.onfailure=` on newer systems. Ordering alone with `x-systemd.after=` should leave it editable.
+
+Try `OnSuccess=other.swap` in an enabled oneshot service. Repeat with `OnFailure=other.swap` and a service that fails. Both can start the manual area. Hibernation should withhold automatic selection even before the service runs.
+
+Check a new fstab entry before running `systemctl daemon-reload` and again afterwards. In both cases, a persistent request should protect the file and prevent automatic selection. The page should report a generated unit only after it appears. Repeat with a path containing a dash and with a partition identified by UUID or label.
+
+With no swap units, try a commented-out swap entry and an unrelated mount at `/swapdata`. A service readable only by root should not block a new swap file in either case.
+
+Move the request to an enabled service. Put `Requires=other.swap` under `[Unit]` in its service file, then try a drop-in instead. After reloading systemd, check `systemctl show other.swap -p RequiredBy`. With the service listed, stop both units. Refresh the pages. Automatic selection should stay blocked until you remove the dependency. Restart the guest with the request in place and check both disk areas with `swapon --show`.
+
+Mask the service persistently and leave the drop-in in place. With no other requests for that swap area, the page should return to manual control. Test the same case with a `.wants` link. A temporary mask under `/run` should leave the next startup protected.
+
+Check shared settings too. If `media-server.service` loads a dependency from `media-.service.d`, masking `media-.service` alone should leave the request in effect. Repeat with a template and an unmasked instance.
+
+Mask `worker@.service` and put a request in `worker@queue.service.d`. Check the instance's `LoadState`. It should start out masked. An explicit `worker@queue.service` file should restore the request. Try instance names ending in `@` and `-` as well.
 
 The pages match configured file aliases to the active path when both resolve to the same file. They assume the active file and mounts stay unchanged during discovery. Refresh after moving files or changing mounts. For encrypted swap, the [crypttab options](https://manpages.debian.org/trixie/cryptsetup/crypttab.5.en.html) `swap` and `tmp` can request reformatting. The pages block resume on matching mappings. They cannot determine which boot stage will process the option.
 
 Hibernation compares the running command line, kernel resume values, initramfs-tools' `conf.d/resume` and literal arguments in GRUB defaults and `/etc/kernel/cmdline`. It never evaluates shell expressions. If a command can affect a later assignment, the page can show **Unknown** for that setting. These files cannot establish which generated entry, firmware variable or unified kernel image will control the next boot.
 
+On Debian, put a resume argument only in `GRUB_CMDLINE_LINUX_RECOVERY`. Check the generated recovery entry. Virtual Memory should protect the disk. Hibernation should leave the normal boot target blank. A later assignment that removes the argument should release that protection.
+
+Set `GRUB_CMDLINE_LINUX_DEFAULT='quiet --'` and `GRUB_CMDLINE_LINUX_RECOVERY=nohibernate`. The recovery flag should still prevent changes to the boot settings. Move the flag after `--` in the recovery entry itself. It should no longer block changes. Repeat with the alternate Linux command lines for Xen.
+
 An unmatched apostrophe can make a resume argument look like part of a credential. Hibernation still compares the argument, but it can hide the value unless the inventory confirms it.
 
-The [kernel describes resume offsets in pages](https://docs.kernel.org/power/swsusp-and-swap-files.html). The backend checks the first [FIEMAP extent](https://docs.kernel.org/filesystems/fiemap.html) on ext4 and uses [Btrfs-specific mapping](https://btrfs.readthedocs.io/en/latest/Swapfile.html) on Btrfs. Never infer an offset from a reused path.
+The [kernel describes resume offsets in pages](https://docs.kernel.org/power/swsusp-and-swap-files.html). The backend checks the first [FIEMAP extent](https://docs.kernel.org/filesystems/fiemap.html) on ext4 and XFS and uses [Btrfs-specific mapping](https://btrfs.readthedocs.io/en/latest/Swapfile.html) on Btrfs. Never infer an offset from a reused path.
 
 Disk Encryption reports visible metadata and mapping relationships. The 0.6 tests used a disposable Debian guest with and without a virtual TPM. The tests used a substitute for the authorization prompt. They did not test physical TPM commands, early unlock or sleep on hardware. Full Kubuntu installation, bootloader variants and physical hardware remain untested.

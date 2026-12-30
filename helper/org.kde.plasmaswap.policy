@@ -206,6 +206,33 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.kde.plasmaswap.luks.fido-enroll">
+    <description>Allow the user to add a security key to a drive</description>
+    <message>Authentication is required to add a security key to this drive</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.fido-remove">
+    <description>Allow the user to remove a security key from a drive</description>
+    <message>Authentication is required to remove a security key from this drive</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.fido-unlock">
+    <description>Allow the user to unlock a drive with a security key</description>
+    <message>Authentication is required to unlock this drive with a security key</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
   <action id="org.kde.plasmaswap.luks.unlock">
     <description>Allow the user to unlock a drive with its passphrase</description>
     <message>Authentication is required to unlock a drive with its passphrase</message>

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(plasma-system-extensions VERSION 0.8.0 LANGUAGES CXX)
+project(plasma-system-extensions VERSION 0.9.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -26,10 +26,11 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(TPM REQUIRED IMPORTED_TARGET tss2-sys tss2-tcti-device)
 target_link_libraries(psecore PRIVATE PkgConfig::TPM)
 pkg_check_modules(CRYPTSETUP REQUIRED IMPORTED_TARGET libcryptsetup)
+pkg_check_modules(FIDO2 REQUIRED IMPORTED_TARGET libfido2)
 add_library(psecredentials STATIC helper/luks.cpp)
 target_include_directories(psecredentials PUBLIC core helper)
 target_compile_definitions(psecredentials PRIVATE TRANSLATION_DOMAIN="plasma-system-extensions")
-target_link_libraries(psecredentials PUBLIC Qt6::Core PRIVATE PkgConfig::CRYPTSETUP KF6::I18n)
+target_link_libraries(psecredentials PUBLIC Qt6::Core PRIVATE PkgConfig::CRYPTSETUP PkgConfig::FIDO2 KF6::I18n)
 
 add_subdirectory(kcms)
 if(BUILD_TESTING)

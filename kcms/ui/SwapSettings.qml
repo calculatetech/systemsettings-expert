@@ -39,6 +39,8 @@ ColumnLayout {
     readonly property bool restart: !!target && target.active && (!enabledNow || priority !== target.priority)
     readonly property bool manual: !!dataSet.zram || dataSet.active > (target?.active ? 1 : 0)
     readonly property string issue: dataSet.block || (!target ? i18nd("plasma-system-extensions", "No suitable swap area is available. Check Swap Methods.")
+        : dataSet.protectAuto > (target.active || target.boot ? 1 : 0) && ((!target.active && enabledNow) || (!target.boot && atBoot))
+            ? i18nd("plasma-system-extensions", "Sleep settings may depend on swap. Check Hibernation before adding another area.")
         : target.invalidPriority && !repairPriority ? i18nd("plasma-system-extensions", "Correct the invalid swap priority before applying changes.")
         : resizing && settingsChanged ? i18nd("plasma-system-extensions", "Apply other changes separately before resizing.")
         : resizing && target.guarded && !target.repairable ? i18nd("plasma-system-extensions", "Check the resume target in Hibernation before resizing.")
@@ -160,7 +162,7 @@ ColumnLayout {
                 onActivated: i => form.selectArea(i)
             }
             Controls.Label {
-                visible: !form.advanced
+                visible: !form.advanced && !form.target?.active
                 Kirigami.FormData.label: i18nd("plasma-system-extensions", "Storage:")
                 text: form.target?.label || ""
                 textFormat: Text.PlainText

@@ -17,8 +17,12 @@ struct Volume {
     bool offline = false;
     bool root = false;
     QString bootIssue;
+    QByteArray keyDevice;
+    bool keyPin = false;
+    bool keyTool = false;
     bool operator==(const Volume &) const = default;
 };
+void probeSecurityKey(Volume &volume);
 QVariantMap inspect(const Volume &volume, const QString &directory);
 QString apply(const Volume &volume, const QString &directory, const QString &stamp, const QString &action,
               int slot, int recovery, const Credentials &keys, const std::function<bool()> &stillCurrent, bool *success = nullptr);

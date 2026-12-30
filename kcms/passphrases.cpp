@@ -17,6 +17,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QPlainTextEdit>
+#include <QProgressDialog>
 #include <unistd.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -45,7 +46,7 @@ T request(const QString &method, const QVariantList &args)
     if (reply.isError()) {
         QMessageBox::warning(QApplication::activeWindow(), i18n("Disk Encryption"),
             reply.error().type() == QDBusError::AccessDenied ? i18n("Authorization denied. No settings changed.")
-            : method == "InspectLuks" ? i18n("Cannot inspect the volume. Check that the Plasma System Extensions service is installed and up to date.")
+            : method.startsWith("Inspect") ? i18n("Cannot inspect the volume. Check that the Plasma System Extensions service is installed and up to date.")
             : i18n("No confirmation from the service. Check the slots before trying again."));
         return {};
     }
@@ -161,10 +162,11 @@ QDBusUnixFileDescriptor sendKeys(const Luks::Credentials &keys)
     return {};
 }
 
-void driveUnlock(const QString &path, const QString &number, const QString &uuid, const QVariantMap &info)
+void driveUnlock(const QString &path, const QString &number, const QString &uuid, const QVariantMap &info, const QString &method)
 {
+    const bool key = method == "fido";
     QDialog dialog(QApplication::activeWindow());
-    dialog.setWindowTitle(i18n("TPM Drive Unlock"));
+    dialog.setWindowTitle(key ? i18n("Security Key") : i18n("TPM Drive Unlock"));
     QFormLayout form(&dialog);
     auto note = [&](const QString &text) {
         auto *label = new QLabel(text, &dialog);
@@ -173,51 +175,65 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
         form.addRow(label);
     };
     note(path);
-    const auto ids = info["tpmIds"].toStringList();
-    const auto pins = info["tpmPins"].toStringList();
-    const auto unknown = info["tpmUnknown"].toStringList();
-    const auto removable = info["tpmRemove"].toStringList();
+    const auto ids = info[method + "Ids"].toStringList();
+    const auto pins = info[method + "Pins"].toStringList();
+    const auto unknown = info[method + "Unknown"].toStringList();
+    const auto removable = info[method + "Remove"].toStringList();
     const auto usable = info["usable"].toStringList();
     const bool root = info["root"].toBool();
-    const bool ready = info["tpmReady"].toBool();
+    const bool ready = info[method + "Ready"].toBool();
+    const bool tool = info[method + "Tool"].toBool();
     const bool empty = ids.isEmpty() && unknown.isEmpty();
     QComboBox action, slot, token;
-    for (const auto &id : ids)
-        token.addItem(pins.contains(id) ? i18n("TPM token %1 with PIN", id) : i18n("TPM token %1 without PIN", id), id);
-    if (!info.contains("tpmIds"))
-        note(i18n("TPM status unknown. Update the system service and try again."));
-    else if (empty && info["version"] == "LUKS2")
-        note(i18n("No TPM method set up."));
-    if (!ids.isEmpty())
+    for (const auto &id : ids) {
+        QString label = key ? (pins.contains(id) ? i18n("Security key %1 with PIN", id) : i18n("Security key %1 without PIN", id))
+                            : (pins.contains(id) ? i18n("TPM token %1 with PIN", id) : i18n("TPM token %1 without PIN", id));
+        const auto policy = info["tpmPolicies"].toStringList().value(token.count());
+        if (!key && !policy.isEmpty())
+            label += " — " + policy;
+        token.addItem(label, id);
+    }
+    if (ids.size() > 1)
         form.addRow(i18n("&Method"), &token);
+    else if (ids.size() == 1)
+        note(token.currentText());
     if (!unknown.isEmpty())
-        note(i18n("Unknown TPM settings for tokens %1.", unknown.join(", ")));
-    if (info["version"] != "LUKS2")
-        note(i18n("TPM unlock requires LUKS2."));
+        note(key ? i18n("Unknown security key settings for tokens %1.", unknown.join(", "))
+                 : i18n("Unknown TPM settings for tokens %1.", unknown.join(", ")));
+    if (!info.contains(method + "Ids"))
+        note(i18n("Unlock status unknown. Update the system service and try again."));
+    else if (info["version"] != "LUKS2")
+        note(i18n("This unlock method requires LUKS2."));
     else if (root && !info["bootIssue"].toString().isEmpty())
         note(info["bootIssue"].toString());
-    else if ((!root && !info["offline"].toBool()) || !info.contains("tpmIds"))
+    else if ((root && key) || (!root && !info["offline"].toBool()))
         note(i18n("Choose a data drive without startup dependencies. Unmount and lock it first, then refresh."));
     else {
-        if (!ready || (empty && !info["tpmTool"].toBool()))
-            note(i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase."));
+        if (empty)
+            note(key ? i18n("No security key set up.") : i18n("No TPM method set up."));
+        if (!ready || (empty && !tool))
+            note(!key ? i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase.")
+                 : empty && !tool ? i18n("Install systemd-cryptenroll 257 or later with FIDO2 support.")
+                 : i18n("Connect just one FIDO2 key with touch and hmac-secret support, then reopen this dialog. Check that the systemd FIDO2 plug-in is installed."));
         if (!root && ready && !ids.isEmpty())
-            action.addItem(i18n("Unlock with TPM"), "tpm-unlock");
+            action.addItem(key ? i18n("Unlock with security key") : i18n("Unlock with TPM"), method + "-unlock");
         if (usable.isEmpty())
             note(i18n("No ordinary passphrase slots are available."));
         else {
-            if (empty && ready && info["tpmTool"].toBool()) {
+            if (empty && ready && tool) {
                 if (!info["tokenSpace"].toBool() || info["available"].toStringList().isEmpty())
-                    note(i18n("Setup requires a free slot, a free token and no existing TPM method."));
+                    note(i18n("Setup requires a free slot and a free token."));
+                else if (key)
+                    action.addItem(i18n("Add security key"), "fido-enroll");
                 else {
                     action.addItem(i18n("Set up TPM with PIN"), "tpm-pin");
                     action.addItem(i18n("Set up TPM without PIN"), "tpm-enroll");
                 }
             }
-            if (!root)
+            if (!root && !key)
                 action.addItem(i18n("Unlock with passphrase"), "unlock");
             if (!removable.isEmpty())
-                action.addItem(i18n("Remove TPM method"), "tpm-remove");
+                action.addItem(key ? i18n("Remove security key") : i18n("Remove TPM method"), method + "-remove");
         }
     }
     if (ready && removable.size() < ids.size())
@@ -231,13 +247,27 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
     }
     slot.addItems(usable);
     form.addRow(i18n("&Action"), &action);
+    form.setRowVisible(&action, action.count() > 1);
     form.addRow(i18n("&Current slot"), &slot);
     QLineEdit pass, pin, confirm;
     for (auto *field : {&pass, &pin, &confirm})
         field->setEchoMode(QLineEdit::Password);
     form.addRow(i18n("Current &passphrase"), &pass);
-    form.addRow(i18n("P&IN"), &pin);
+    form.addRow(key ? i18n("Security key P&IN") : i18n("P&IN"), &pin);
     form.addRow(i18n("Con&firm PIN"), &confirm);
+    QToolButton advanced;
+    advanced.setText(i18n("Advanced"));
+    advanced.setCheckable(true);
+    advanced.setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
+    advanced.setArrowType(Qt::RightArrow);
+    QCheckBox firmware(i18n("Also require the current firmware (PCR 0)"));
+    form.addRow(&advanced);
+    form.addRow(&firmware);
+    QObject::connect(&advanced, &QToolButton::toggled, [&](bool show) {
+        advanced.setArrowType(show ? Qt::DownArrow : Qt::RightArrow);
+        form.setRowVisible(&firmware, show);
+        dialog.adjustSize();
+    });
     QLabel hint;
     hint.setWordWrap(true);
     form.addRow(&hint);
@@ -245,17 +275,27 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
     form.addRow(&buttons);
     const auto update = [&] {
         const auto op = action.currentData().toString();
-        const bool use = op == "tpm-unlock", remove = op == "tpm-remove", setupPin = op == "tpm-pin";
+        const bool use = op.endsWith("-unlock"), remove = op.endsWith("-remove"), setupPin = op == "tpm-pin";
+        const bool setup = setupPin || op.endsWith("-enroll");
         const bool blocked = remove && !removable.contains(token.currentData().toString());
         form.setRowVisible(&slot, !use && slot.count() > 1);
         form.setRowVisible(&pass, !use);
-        form.setRowVisible(&pin, setupPin || (use && pins.contains(token.currentData().toString())));
+        form.setRowVisible(&pin, setupPin || (key && setup && info["fidoPin"].toBool()) || (use && pins.contains(token.currentData().toString())));
         form.setRowVisible(&confirm, setupPin);
+        form.setRowVisible(&advanced, !root && !key && setup);
+        if (!setup || root || key) {
+            advanced.setChecked(false);
+            firmware.setChecked(false);
+        }
+        form.setRowVisible(&firmware, advanced.isChecked());
         for (auto *field : {&pass, &pin, &confirm})
             field->clear();
         hint.setText(blocked ? i18n("This method does not have its own slot.")
             : remove ? i18n("Removal revokes this method immediately. You can set it up again after refreshing.")
-            : setupPin || op == "tpm-enroll" ? i18n("Keep your passphrase. Firmware or Secure Boot changes can prevent unlock. This method uses PCR 7 (SHA-256).")
+            : key && setup ? i18n("Keep your passphrase for recovery. Touch the key when it flashes, including during verification.")
+                + (info["fidoPin"].toBool() ? " " + i18n("Use the key’s existing PIN.") : " " + i18n("Anyone with this key can unlock the drive."))
+            : key ? i18n("Touch the key when it flashes. Unlocking leaves the drive unmounted.")
+            : setup ? i18n("Keep your passphrase. Changes to the Secure Boot policy (PCR 7) or the selected firmware can prevent unlock.")
                 + " " + (setupPin ? i18n("Use 4 to 64 digits for your PIN.") : i18n("This computer can unlock the drive without a secret."))
             : i18n("Unlocking leaves the drive unmounted."));
         buttons.button(QDialogButtonBox::Ok)->setText(action.currentText());
@@ -264,6 +304,10 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
     };
     for (auto *box : {&action, &slot, &token})
         QObject::connect(box, &QComboBox::currentIndexChanged, update);
+    QObject::connect(&firmware, &QCheckBox::toggled, [&](bool checked) {
+        advanced.setText(checked ? i18n("Advanced — firmware required") : i18n("Advanced"));
+        dialog.adjustSize();
+    });
     QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QDBusUnixFileDescriptor packet;
     QObject::connect(&buttons, &QDialogButtonBox::accepted, [&] {
@@ -273,11 +317,11 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
             return;
         }
         if ((pass.isVisible() && !copyKey(pass, keys.current))
-            || (pin.isVisible() && !copyKey(pin, confirm.isVisible() ? keys.replacement : keys.current))) {
+            || (pin.isVisible() && !copyKey(pin, pass.isVisible() ? keys.replacement : keys.current))) {
             QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("Enter each passphrase using 1 to 4096 UTF-8 bytes."));
             return;
         }
-        if (action.currentData() == "tpm-remove" && QMessageBox::warning(&dialog, dialog.windowTitle(),
+        if (action.currentData().toString().endsWith("-remove") && QMessageBox::warning(&dialog, dialog.windowTitle(),
             i18n("Remove %1 from %2 now?", token.currentText(), uuid), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
             return;
         if (root && action.currentData() != "tpm-remove" && QMessageBox::warning(&dialog, dialog.windowTitle(),
@@ -296,17 +340,22 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
     for (auto *field : {&pass, &pin, &confirm})
         field->clear();
     const auto op = action.currentData().toString();
+    QProgressDialog touch(i18n("Touch your security key whenever it flashes."), QString(), 0, 0, dialog.parentWidget());
+    touch.setWindowTitle(dialog.windowTitle());
+    if (key && op != "fido-remove")
+        touch.show();
     const auto result = request<QString>("Credential", {number, uuid, info["stamp"], root ? "boot-" + op.mid(4) : op,
-        op == "tpm-unlock" ? -1 : slot.currentText().toInt(),
-        op == "tpm-unlock" || op == "tpm-remove" ? token.currentData().toInt() : -1, QVariant::fromValue(packet)});
+        op.endsWith("-unlock") ? -1 : slot.currentText().toInt(),
+        op.endsWith("-unlock") || op.endsWith("-remove") ? token.currentData().toInt() : (firmware.isChecked() ? 0 : -1), QVariant::fromValue(packet)});
+    touch.hide();
     if (!result.isEmpty())
         QMessageBox::information(dialog.parentWidget(), action.currentText(), result);
 }
 }
 
-void manageCredentials(const QString &path, const QString &number, const QString &uuid, bool tpm)
+void manageCredentials(const QString &path, const QString &number, const QString &uuid, const QString &method)
 {
-    const auto info = request<QVariantMap>("InspectLuks", {number, uuid});
+    const auto info = request<QVariantMap>(method == "fido" ? "InspectSecurityKey" : "InspectLuks", {number, uuid});
     if (info.isEmpty())
         return;
     const auto notice = info["notice"].toString();
@@ -317,8 +366,8 @@ void manageCredentials(const QString &path, const QString &number, const QString
                              i18n("Could not confirm the volume and its header. Refresh and check the device and UUID."));
         return;
     }
-    if (tpm)
-        return driveUnlock(path, number, uuid, info);
+    if (!method.isEmpty())
+        return driveUnlock(path, number, uuid, info, method);
     QDialog dialog(QApplication::activeWindow());
     dialog.setWindowTitle(i18n("Manage Encryption"));
     QFormLayout form(&dialog);

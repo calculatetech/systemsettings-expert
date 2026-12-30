@@ -4,6 +4,8 @@
 #include "luks.h"
 #include "snapshot.h"
 
+bool preserveAttributes(const QString &path, int replacement = -1);
+
 namespace Luks {
 QString checkBoot(const Snapshot &s, const Device &root, Volume &volume);
 struct Startup {

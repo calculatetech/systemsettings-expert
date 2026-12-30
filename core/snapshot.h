@@ -28,9 +28,12 @@ struct Swap {
     QString priority;
     QStringList configuration;
     bool managed = false;
+    bool atBoot = false;
     QList<int> bootLines;
     QString filesystem, backing, mapError, role;
     std::optional<quint64> pages;
+
+    bool activeOrStartupDisk() const { return !zram && (active || atBoot); }
 };
 
 struct Snapshot {

@@ -14,6 +14,9 @@ QString sleepConfig(bool enabled, int minutes, const QString &mode);
 QString policyBlock(const Evidence &e);
 QString policyConfig(bool enabled, int minutes, const QString &mode);
 QVariantMap settings(const Snapshot &s);
-QStringList liveArguments(const Evidence &e);
+QStringList kernelArguments(const QString &line);
+QStringList startupArguments(const QString &line);
+QStringList startupOverrides(const QString &grub, const QString &cmdline, QString &issue, const QString &managed = {});
+QStringList grubArguments(const QString &text, QString &issue, const QString &managed = {});
 QVariantMap settings(const Evidence &e);
 }

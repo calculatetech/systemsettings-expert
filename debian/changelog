@@ -1,3 +1,10 @@
+plasma-system-extensions (0.9.0) UNRELEASED; urgency=medium
+
+  * Add FIDO2 data drive unlock and a firmware policy for TPM unlock.
+  * Simplify all four pages and support more swap and sleep layouts.
+
+ -- Michael Beutler <mikebeutler84@gmail.com>  Wed, 30 Dec 2026 11:50:00 -0500
+
 plasma-system-extensions (0.8.0) UNRELEASED; urgency=medium
 
   * Check the startup image before setting up TPM unlock for a system drive.

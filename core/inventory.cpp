@@ -215,7 +215,7 @@ void mapSwap(Swap &swap, const Mapping &map, const Snapshot &s)
         swap.mapError = i18n("Unknown physical offset");
     else if (map.filesystem == "btrfs")
         swap.pages = offset;
-    else if (map.filesystem == "ext4" && map.pageSize > 0 && offset % map.pageSize == 0)
+    else if ((map.filesystem == "ext4" || map.filesystem == "xfs") && map.pageSize > 0 && offset % map.pageSize == 0)
         swap.pages = offset / map.pageSize;
     else
         swap.mapError = i18n("Cannot verify a page-aligned offset");
@@ -309,6 +309,14 @@ QString swapUnitPath(const QString &name)
     return encoded == stem && path == QDir::cleanPath(path) ? path : QString();
 }
 
+QString swapDevicePath(const QString &spec)
+{
+    // systemd converts fstab and What= tags to udev paths before naming the unit.
+    static const QRegularExpression tag(R"(^((?:PART)?(?:UUID|LABEL))=(.*)$)");
+    const auto match = tag.match(spec);
+    return match.hasMatch() ? diskAlias(match.captured(1), match.captured(2)) : spec;
+}
+
 void configuredSwap(Snapshot &s)
 {
     const auto &e = s.evidence;
@@ -334,11 +342,47 @@ void configuredSwap(Snapshot &s)
     };
     if (!e.fstab.error.isEmpty())
         s.swapIssues << "/etc/fstab — " + e.fstab.error;
+    const auto lines = (e.fstabBytes.isNull() ? e.fstab.text : QString::fromUtf8(e.fstabBytes)).split('\n');
+    auto wanted = e.wantedUnits;
+    // Read the persistent requests even before systemd regenerates the mount units.
+    for (const auto &line : lines) {
+        if (!line.contains("x-systemd."))
+            continue;
+        const auto mount = fields(line);
+        if (!mount.value(1).startsWith('/') || mount.value(2) == "swap" || mount.value(2) == "autofs")
+            continue;
+        static const QRegularExpression separator(R"((?<!\\),)");
+        for (const auto &option : decode(mount.value(3), mountEscape).split(separator)) {
+            if (!option.endsWith(".swap") || option.contains('/'))
+                continue;
+            if (!option.startsWith("x-systemd.requires=") && !option.startsWith("x-systemd.wants=") && !option.startsWith("x-systemd.onfailure="))
+                continue;
+            QByteArray unit;
+            for (char c : option.section('=', 1).replace("\\,", ",").toUtf8()) {
+                if (QByteArrayView("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789:_.-\\@").contains(c))
+                    unit += c;
+                else
+                    unit += "\\x" + QByteArray(1, c).toHex();
+            }
+            wanted << QString::fromLatin1(unit);
+        }
+    }
+    wanted.removeDuplicates();
+    // A template can pull in any configured area (e.g. Wants=%i.swap).
+    const bool dynamicRequest = std::ranges::any_of(e.wantedUnits, [](const QString &name) { return name.contains('%'); });
+    // Match pending requests without inventing a generated unit or listing it twice.
+    auto pendingPaths = wanted;
+    for (const auto &unit : e.units) {
+        if (!unit.path.startsWith("/run/") || unit.path.startsWith("/run/systemd/generator/"))
+            pendingPaths.removeOne(unit.path.section('/', -1));
+    }
+    for (auto &name : pendingPaths)
+        name = swapUnitPath(name);
     int index = -1;
-    for (const auto &line : QString::fromUtf8(e.fstabBytes.isNull() ? e.fstab.text.toUtf8() : e.fstabBytes).split('\n')) {
+    for (const auto &line : lines) {
         ++index;
-        const auto f = fields(line);
-        if (f.size() < 3 || f[2] != "swap")
+        const auto f = swapFields(line);
+        if (f.isEmpty())
             continue;
         auto spec = f[0];
         spec = decode(spec.replace(quotedTag, "\\1\\3"), mountEscape);
@@ -354,8 +398,15 @@ void configuredSwap(Snapshot &s)
         auto &a = configuredArea(spec);
         const auto options = f.value(3).split(',');
         const bool manual = options.lastIndexOf("noauto") > options.lastIndexOf("auto");
+        const bool requested = !pendingPaths.isEmpty() && pendingPaths.contains(swapDevicePath(spec));
+        a.atBoot |= !manual || requested || dynamicRequest;
+        a.managed |= requested || dynamicRequest;
         const QString boot = manual ? i18n("manual (noauto)") : i18n("at startup");
         QString entry = i18n("fstab, %1", boot);
+        if (requested)
+            entry += i18n(" (requested by another unit)");
+        else if (manual && dynamicRequest)
+            entry += i18n(" (startup unknown)");
         if (const auto pri = priority(options); !pri.isEmpty())
             entry += i18n(", priority %1", pri);
         a.bootLines << index;
@@ -398,29 +449,32 @@ void configuredSwap(Snapshot &s)
         static const QRegularExpression specifier("(?:^|[^%])(?:%%)*%[a-zA-Z0-9]");
         const bool dynamic = what.contains(specifier);
         what.replace("%%", "%").replace(quotedTag, "\\1\\3");
-        // systemd converts What= tags to udev paths before checking the unit name.
-        static const QRegularExpression tag(R"(^((?:PART)?(?:UUID|LABEL))=(.*)$)");
-        const auto match = tag.match(what);
-        if (match.hasMatch())
-            what = diskAlias(match.captured(1), match.captured(2));
+        what = swapDevicePath(what);
         if (path.isEmpty() || unit.contents.text.isEmpty() || dynamic || what.split('/').contains("..")
             || (!what.isEmpty() && QDir::cleanPath(what) != path)) {
             s.swapIssues << i18n("Cannot identify the swap area in %1.", unit.path);
             continue;
         }
         auto &a = configuredArea(path);
+        const bool generated = unit.path.startsWith("/run/systemd/generator/");
+        const bool temporary = unit.path.startsWith("/run/") && !generated;
+        // A persistent target can explicitly pull in an fstab unit even with noauto.
+        const bool requested = !temporary && wanted.contains(owner);
+        a.atBoot |= requested || (!temporary && dynamicRequest);
         if (s.loopBacked(a.device, a.path))
             owner = i18n("systemd swap unit");
-        if (unit.path.startsWith("/run/systemd/generator/"))
+        if (generated)
             owner += i18n(" (generated)");
-        else if (unit.path.startsWith("/run/"))
+        if (temporary)
             owner += i18n(" (temporary)");
-        else
-            owner += unit.wanted ? i18n(" (wanted at startup)") : i18n(" (startup unknown)");
+        else if (requested)
+            owner += i18n(" (requested by another unit)");
+        else if (!generated)
+            owner += i18n(" (startup unknown)");
         const auto pri = priority(values.value("Options").split(','), values.value("Priority"));
         if (!pri.isEmpty())
             owner += i18n(", priority %1", pri);
-        if (!unit.path.startsWith("/run/systemd/generator/") || a.bootLines.isEmpty())
+        if (!generated || requested || a.bootLines.isEmpty())
             a.managed = true;
         a.configuration << owner;
     }
@@ -428,6 +482,12 @@ void configuredSwap(Snapshot &s)
         a.configuration.removeDuplicates();
 }
 
+}
+
+QStringList swapFields(const QString &line)
+{
+    const auto f = fields(line);
+    return f.value(2) == "swap" ? f : QStringList();
 }
 
 bool enoughMemoryToStop(const QString &path, const Evidence &activity)

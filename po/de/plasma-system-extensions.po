@@ -2,10 +2,10 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 msgid ""
 msgstr ""
-"Project-Id-Version: plasma-system-extensions 0.7.0\n"
+"Project-Id-Version: plasma-system-extensions 0.9.0\n"
 "Report-Msgid-Bugs-To: \n"
-"POT-Creation-Date: 2026-12-30 01:05-0500\n"
-"PO-Revision-Date: 2026-12-28 18:00+0000\n"
+"POT-Creation-Date: 2026-12-30 12:18-0500\n"
+"PO-Revision-Date: 2026-12-30 17:18+0000\n"
 "Last-Translator: Plasma System Extensions contributors\n"
 "Language-Team: German\n"
 "Language: de\n"
@@ -76,8 +76,8 @@ msgstr " (generiert)"
 msgid " (temporary)"
 msgstr " (vorübergehend)"
 
-msgid " (wanted at startup)"
-msgstr " (beim Systemstart angefordert)"
+msgid " (requested by another unit)"
+msgstr " (von einer anderen Unit angefordert)"
 
 msgid " (startup unknown)"
 msgstr " (Startverhalten unbekannt)"
@@ -559,6 +559,9 @@ msgstr "Zu wenig freier Arbeitsspeicher. Schließen Sie Anwendungen und aktualis
 msgid "Cannot confirm the swap signature, identity or ownership."
 msgstr "Signatur, Identität oder Eigentümer des Auslagerungsspeichers nicht bestätigt."
 
+msgid "Cannot safely preserve the swap file’s attributes."
+msgstr "Die Attribute der Auslagerungsdatei können nicht sicher erhalten werden."
+
 msgid "Check the swap directory and remove any conflict with the replacement path."
 msgstr "Prüfen Sie das Auslagerungsverzeichnis und beheben Sie Konflikte mit dem Pfad der Ersatzdatei."
 
@@ -821,7 +824,7 @@ msgid "Enable hibernation"
 msgstr "Ruhezustand aktivieren"
 
 msgid "Use this area now"
-msgstr "Diesen Bereich jetzt verwenden"
+msgstr "Jetzt verwenden"
 
 msgid "Enable swap"
 msgstr "Auslagerung aktivieren"
@@ -1494,3 +1497,153 @@ msgstr "%1 für das Systemlaufwerk %2? Bewahren Sie eine Passphrase auf, die Sie
 
 msgid "TPM unlock for system drive %1…"
 msgstr "TPM-Entsperrung für Systemlaufwerk %1…"
+
+msgid "Automatic (systemd and EFI)"
+msgstr "Automatisch (systemd und EFI)"
+
+msgid "Choose Check as Administrator to verify the swap file location."
+msgstr "Wählen Sie „Mit Administratorrechten prüfen“, um den Speicherort der Auslagerungsdatei zu überprüfen."
+
+msgid "This kernel offers hibernation with lockdown active. Check how it protects the saved memory image."
+msgstr "Dieser Kernel bietet den Ruhezustand trotz aktiver Kernel-Sperre an. Prüfen Sie, wie er das Speicherabbild schützt."
+
+msgid "An application is blocking hibernation. Close it and refresh."
+msgstr "Eine Anwendung blockiert den Ruhezustand. Schließen Sie die Anwendung und aktualisieren Sie die Ansicht."
+
+msgid "A writable ext4, XFS or Btrfs filesystem is required at %1."
+msgstr "Für %1 wird ein beschreibbares ext4-, XFS- oder Btrfs-Dateisystem benötigt."
+
+msgid "The swap location is on a disk image."
+msgstr "Der Auslagerungsbereich liegt auf einem Datenträgerabbild."
+
+msgid "No usable hibernation mode was found. Check /sys/power/disk."
+msgstr "Kein nutzbarer Ruhezustandsmodus gefunden. Prüfen Sie /sys/power/disk."
+
+msgid "Secure Boot is on. The kernel does not offer hibernation. Lockdown can block it even with enough swap."
+msgstr "Secure Boot ist aktiviert. Der Kernel bietet keinen Ruhezustand an. Die Kernel-Sperre kann ihn auch bei genügend Auslagerungsspeicher verhindern."
+
+msgid "The kernel does not offer hibernation. Lockdown can block it even with enough swap."
+msgstr "Der Kernel bietet keinen Ruhezustand an. Die Kernel-Sperre kann ihn auch bei genügend Auslagerungsspeicher verhindern."
+
+msgid "Check as Administrator to confirm hibernation support. The session cannot request it now."
+msgstr "Wählen Sie „Mit Administratorrechten prüfen“, um die Unterstützung des Ruhezustands zu bestätigen. Die Sitzung kann ihn derzeit nicht anfordern."
+
+msgid "No fixed PCRs"
+msgstr "Keine festen PCRs"
+
+msgid "PCRs %1 (%2)"
+msgstr "PCRs %1 (%2)"
+
+msgid "Connect one compatible security key and install the systemd FIDO2 plug-in."
+msgstr "Schließen Sie einen kompatiblen Sicherheitsschlüssel an und installieren Sie das FIDO2-Modul von systemd."
+
+msgid "Check the enrollment tool, existing unlock methods and available slots."
+msgstr "Prüfen Sie das Einrichtungsprogramm, die vorhandenen Entsperrmethoden und die freien Plätze."
+
+msgid "Enter the current security key PIN."
+msgstr "Geben Sie die aktuelle PIN des Sicherheitsschlüssels ein."
+
+msgid "Could not unlock the drive. Check the key and PIN or use your passphrase. Too many incorrect PINs can block the key."
+msgstr "Das Laufwerk konnte nicht entsperrt werden. Prüfen Sie Schlüssel und PIN oder verwenden Sie Ihr Passwort. Zu viele falsche PIN-Eingaben können den Schlüssel sperren."
+
+msgid "Could not confirm the security key change. Check the drive and PIN before retrying. Too many incorrect PINs can block the key. The protected backup is in %1."
+msgstr "Die Änderung am Sicherheitsschlüssel konnte nicht bestätigt werden. Prüfen Sie vor einem neuen Versuch das Laufwerk und die PIN. Zu viele falsche PIN-Eingaben können den Schlüssel sperren. Die geschützte Sicherung liegt in %1."
+
+msgid "Security key and recovery passphrase verified."
+msgstr "Sicherheitsschlüssel und Wiederherstellungspasswort geprüft."
+
+msgid "Security key removed. Recovery passphrase verified."
+msgstr "Sicherheitsschlüssel entfernt. Wiederherstellungspasswort geprüft."
+
+msgid "Cannot confirm a resume target. Check the boot settings."
+msgstr "Das Ziel für die Wiederaufnahme konnte nicht bestätigt werden. Prüfen Sie die Starteinstellungen."
+
+msgid "Sleep settings may depend on swap. Check Hibernation before adding another area."
+msgstr "Die Energieeinstellungen benötigen möglicherweise Auslagerungsspeicher. Prüfen Sie den Ruhezustand, bevor Sie einen weiteren Bereich hinzufügen."
+
+msgid "Hibernation is unavailable for this session. Check permissions and running applications."
+msgstr "Der Ruhezustand ist für diese Sitzung nicht verfügbar. Prüfen Sie die Berechtigungen und die laufenden Anwendungen."
+
+msgid "Security Key"
+msgstr "Sicherheitsschlüssel"
+
+msgid "Security key %1 with PIN"
+msgstr "Sicherheitsschlüssel %1 mit PIN"
+
+msgid "Security key %1 without PIN"
+msgstr "Sicherheitsschlüssel %1 ohne PIN"
+
+msgid "Unknown security key settings for tokens %1."
+msgstr "Unbekannte Einstellungen des Sicherheitsschlüssels für die Token %1."
+
+msgid "Unlock status unknown. Update the system service and try again."
+msgstr "Entsperrstatus unbekannt. Aktualisieren Sie den Systemdienst und versuchen Sie es erneut."
+
+msgid "This unlock method requires LUKS2."
+msgstr "Diese Entsperrmethode erfordert LUKS2."
+
+msgid "No security key set up."
+msgstr "Kein Sicherheitsschlüssel eingerichtet."
+
+msgid "Install systemd-cryptenroll 257 or later with FIDO2 support."
+msgstr "Installieren Sie systemd-cryptenroll ab Version 257 mit FIDO2-Unterstützung."
+
+msgid "Connect just one FIDO2 key with touch and hmac-secret support, then reopen this dialog. Check that the systemd FIDO2 plug-in is installed."
+msgstr "Schließen Sie genau einen FIDO2-Schlüssel mit Berührungssensor und hmac-secret an. Öffnen Sie diesen Dialog erneut. Prüfen Sie, ob das FIDO2-Modul von systemd installiert ist."
+
+msgid "Unlock with security key"
+msgstr "Mit Sicherheitsschlüssel entsperren"
+
+msgid "Setup requires a free slot and a free token."
+msgstr "Die Einrichtung erfordert einen freien Platz und ein freies Token."
+
+msgid "Add security key"
+msgstr "Sicherheitsschlüssel hinzufügen"
+
+msgid "Remove security key"
+msgstr "Sicherheitsschlüssel entfernen"
+
+msgid "Security key P&IN"
+msgstr "P&IN des Sicherheitsschlüssels"
+
+msgid "Also require the current firmware (PCR 0)"
+msgstr "Zusätzlich die aktuelle Firmware voraussetzen (PCR 0)"
+
+msgid "Keep your passphrase for recovery. Touch the key when it flashes, including during verification."
+msgstr "Bewahren Sie Ihr Passwort zur Wiederherstellung auf. Berühren Sie den Schlüssel, sobald er blinkt, auch während der Prüfung."
+
+msgid "Use the key’s existing PIN."
+msgstr "Verwenden Sie die vorhandene PIN des Schlüssels."
+
+msgid "Anyone with this key can unlock the drive."
+msgstr "Alle Personen mit diesem Schlüssel können das Laufwerk entsperren."
+
+msgid "Touch the key when it flashes. Unlocking leaves the drive unmounted."
+msgstr "Berühren Sie den Schlüssel, sobald er blinkt. Das Laufwerk bleibt nach dem Entsperren ausgehängt."
+
+msgid "Keep your passphrase. Changes to the Secure Boot policy (PCR 7) or the selected firmware can prevent unlock."
+msgstr "Bewahren Sie Ihr Passwort auf. Änderungen an der Secure-Boot-Richtlinie (PCR 7) oder der ausgewählten Firmware können das Entsperren verhindern."
+
+msgid "Advanced — firmware required"
+msgstr "Erweitert — Firmware erforderlich"
+
+msgid "Touch your security key whenever it flashes."
+msgstr "Berühren Sie Ihren Sicherheitsschlüssel jedes Mal, wenn er blinkt."
+
+msgid "In Virtual Memory, use just one disk swap area now and at startup. It needs room for all of RAM."
+msgstr "Verwenden Sie unter „Virtueller Speicher“ jetzt und beim Systemstart nur einen Auslagerungsbereich auf einem Datenträger. Er muss Platz für den gesamten Arbeitsspeicher bieten."
+
+msgid "Linux can use %1 when you hibernate. Check that the startup image supports EFI resume."
+msgstr "Linux kann %1 für den Ruhezustand verwenden. Prüfen Sie, ob das Startabbild die Wiederaufnahme über EFI unterstützt."
+
+msgid "Security key…"
+msgstr "Sicherheitsschlüssel …"
+
+msgid "Hybrid sleep or suspend-then-hibernate still needs swap. Check the system sleep settings."
+msgstr "Der hybride Standby-Modus oder der Wechsel vom Standby-Modus in den Ruhezustand benötigt weiterhin Auslagerungsspeicher. Prüfen Sie die Energieeinstellungen des Systems."
+
+msgid "Hibernation is enabled, but the system cannot hibernate right now."
+msgstr "Der Ruhezustand ist aktiviert, steht aber im Moment nicht zur Verfügung."
+
+msgid "GRUB would ignore the resume settings. Check the command line and file order in /etc/default/grub.d."
+msgstr "GRUB würde die Einstellungen zur Wiederaufnahme ignorieren. Prüfen Sie die Befehlszeile und die Reihenfolge der Dateien in /etc/default/grub.d."

@@ -19,7 +19,7 @@
 #endif
 
 #ifdef DISK_SETTINGS
-void manageCredentials(const QString &path, const QString &number, const QString &uuid, bool tpm);
+void manageCredentials(const QString &path, const QString &number, const QString &uuid, const QString &method);
 #endif
 
 class @plugin@ : public KQuickConfigModule
@@ -58,13 +58,13 @@ public:
     }
 
 #ifdef DISK_SETTINGS
-    Q_INVOKABLE void manage(const QString &path, const QString &number, const QString &uuid, bool tpm)
+    Q_INVOKABLE void manage(const QString &path, const QString &number, const QString &uuid, const QString &method)
     {
         if (busy())
             return;
         applying = true;
         Q_EMIT updated();
-        manageCredentials(path, number, uuid, tpm);
+        manageCredentials(path, number, uuid, method);
         applying = false;
         refresh();
     }
@@ -80,7 +80,7 @@ public:
         return !QStandardPaths::findExecutable("systemsettings").isEmpty()
             && KPluginMetaData::findPluginById("plasma/kcms/systemsettings", "kcm_powerdevilprofilesconfig").isValid();
     }
-    bool installed() const { return QFileInfo::exists("/usr/share/dbus-1/system-services/org.kde.PlasmaSwap.service"); }
+    bool installed() const { return QFileInfo::exists(QStringLiteral(PSE_SERVICE_FILE)); }
     void load() override { Q_EMIT resetRequested(false); }
     void defaults() override { Q_EMIT resetRequested(true); }
     void save() override {
@@ -136,7 +136,9 @@ public:
     }
     Q_INVOKABLE void testSleep()
     {
-        if (!sleepPage() || busy() || needsSave() || QMessageBox::warning(QApplication::activeWindow(),
+        const auto current = setup()["hibernation"].toMap();
+        if (!sleepPage() || busy() || needsSave() || current["automatic"].toBool() || current["path"].toString().isEmpty()
+            || QMessageBox::warning(QApplication::activeWindow(),
                 i18nd("plasma-system-extensions", "Test hibernation"), i18nd("plasma-system-extensions", "Save your work. This will hibernate the computer now. A failed resume can lose unsaved data."),
                 QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
             return;
@@ -150,6 +152,15 @@ public:
         if (stamp.isEmpty() || policy["pending"].toBool() || !policy["enabled"].toBool()
             || review(stamp) != policy["offset"].toString()) {
             result = i18nd("plasma-system-extensions", "Cannot verify the current resume target. Refresh and try again.");
+            Q_EMIT updated();
+            return;
+        }
+        // The last inspection might have used the service's administrator privileges.
+        const auto can = QDBusMessage::createMethodCall("org.freedesktop.login1", "/org/freedesktop/login1",
+                                                       "org.freedesktop.login1.Manager", "CanHibernate");
+        const QDBusReply<QString> status = QDBusConnection::systemBus().call(can, QDBus::BlockWithGui, 5000);
+        if (!status.isValid() || (status.value() != "yes" && status.value() != "challenge")) {
+            result = i18nd("plasma-system-extensions", "Hibernation is unavailable for this session. Check permissions and running applications.");
             Q_EMIT updated();
             return;
         }

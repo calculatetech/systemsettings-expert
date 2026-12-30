@@ -13,6 +13,25 @@
 #include <unistd.h>
 #include <fcntl.h>
 
+bool preserveAttributes(const QString &path, int replacement)
+{
+    // Only replace a labeled file if the replacement retains its exact context.
+    const auto name = QFile::encodeName(path);
+    constexpr char label[] = "security.selinux";
+    char attrs[sizeof(label)];
+    const auto length = llistxattr(name, attrs, sizeof(attrs));
+    if (!length)
+        return true;
+    if (length != sizeof(label) || memcmp(attrs, label, sizeof(label)))
+        return false;
+    if (replacement < 0)
+        return true;
+    char context[4096], current[4096];
+    const auto size = lgetxattr(name, label, context, sizeof(context));
+    return size > 0 && ((fgetxattr(replacement, label, current, sizeof(current)) == size && !memcmp(context, current, size))
+                       || !fsetxattr(replacement, label, context, size, 0));
+}
+
 namespace {
 const QString crypttab = "/etc/crypttab", fstab = "/etc/fstab";
 
@@ -22,7 +41,7 @@ bool secure(const QString &path, bool directory = false)
     const auto name = QFile::encodeName(path);
     return !lstat(name, &st) && !st.st_uid && !st.st_gid && !(st.st_mode & 0022)
         && (directory ? S_ISDIR(st.st_mode) : S_ISREG(st.st_mode) && st.st_nlink == 1
-            && !(st.st_mode & 07111) && listxattr(name, nullptr, 0) == 0);
+            && !(st.st_mode & 07111) && preserveAttributes(path));
 }
 
 QByteArray contents(const QString &path)
@@ -68,7 +87,7 @@ bool update(const QString &path, const QByteArray &before, const QByteArray &aft
 {
     QSaveFile out(path);
     return out.open(QIODevice::WriteOnly) && out.write(after) == after.size() && out.flush()
-        && !fsync(out.handle()) && secure(path) && contents(path) == before && out.commit();
+        && secure(path) && preserveAttributes(path, out.handle()) && !fsync(out.handle()) && contents(path) == before && out.commit();
 }
 
 std::optional<QMap<QString, QString>> bootAssignments(const QString &text)

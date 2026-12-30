@@ -16,12 +16,16 @@
 #include <QRegularExpression>
 #include <tss2/tss2_sys.h>
 #include <tss2/tss2_tcti_device.h>
+#include <algorithm>
 #include <fcntl.h>
 #include <linux/btrfs.h>
 #include <linux/fiemap.h>
 #include <linux/fs.h>
+#include <linux/magic.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
+#include <sys/statfs.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 
 namespace {
@@ -77,7 +81,7 @@ Reading run(const QString &program, const QStringList &args)
     if (process.exitStatus() != QProcess::NormalExit || process.exitCode() != 0) {
         const auto reason = process.readAllStandardError();
         if (reason.contains("Permission denied") || reason.contains("Operation not permitted"))
-            return {{}, i18n("Permission denied for %1", program)};
+            return {{}, program == btrfsTool() ? i18n("Permission denied") : i18n("Permission denied for %1", program)};
         return {{}, i18n("%1 failed. Check access and tool support.", program)};
     }
     const auto output = process.readAllStandardOutput();
@@ -93,6 +97,29 @@ void swapUnits(Evidence &e)
                             "/run/systemd/generator.early", "/etc/systemd/system", "/etc/systemd/system.attached",
                             "/run/systemd/system", "/run/systemd/system.attached", "/run/systemd/generator",
                             "/usr/local/lib/systemd/system", "/usr/lib/systemd/system", "/run/systemd/generator.late"};
+    // systemd ignores both drop-ins and dependency links of a masked parent.
+    const auto parentMasked = [&roots](const QString &directory) {
+        const auto parent = directory.section('.', 0, -2);
+        // Type, prefix and template directories also belong to other units.
+        const auto stem = parent.section('.', 0, -2);
+        const auto at = stem.indexOf('@');
+        if (stem.isEmpty() || (at < 0 ? stem.endsWith('-') : at == stem.size() - 1))
+            return false;
+        // systemd looks for an explicit instance before using its template.
+        QStringList names{parent};
+        if (at >= 0)
+            names << stem.left(at + 1) + parent.mid(stem.size());
+        for (const auto &name : std::as_const(names)) {
+            for (const auto &root : roots) {
+                if (root.startsWith("/run/"))
+                    continue;
+                const QFileInfo file(root + '/' + name);
+                if (file.exists())
+                    return file.size() == 0; // Empty file or link to /dev/null.
+            }
+        }
+        return false;
+    };
     for (const auto &base : roots) {
         QDir dir(base);
         if (!dir.exists())
@@ -120,23 +147,103 @@ void swapUnits(Evidence &e)
             }
             if (!QFileInfo(path).isFile())
                 continue;
-            auto linked = [&](const QString &dependency) {
-                for (const auto &root : roots) {
-                    // Runtime overrides disappear before the next startup.
-                    if (root.startsWith("/run/"))
-                        continue;
-                    const QFileInfo link(root + dependency + name);
-                    if (link.isSymbolicLink())
-                        return !link.exists() || link.size() > 0;
-                    if (link.exists())
-                        return false;
-                }
-                return false;
-            };
-            const bool wanted = !temporary && (linked("/swap.target.wants/") || linked("/swap.target.requires/"));
-            e.units << Unit{path, readFile(path), wanted};
+            e.units << Unit{path, readFile(path)};
         }
     }
+    // fstab may have changed since the last run of systemd-fstab-generator.
+    if (e.units.isEmpty() && std::ranges::all_of(e.fstab.text.split('\n'), [](const QString &line) {
+            return swapFields(line).isEmpty();
+        }))
+        return;
+    // Any [Unit] section can request swap directly, without an enablement link.
+    QStringList unitFiles, dropinDirs;
+    for (const QString type : {"service", "socket", "device", "mount", "automount", "swap", "target", "path", "timer", "slice", "scope"}) {
+        unitFiles << "*." + type;
+        dropinDirs << "*." + type + ".d" << type + ".d";
+    }
+    QSet<QString> seen, requests;
+    for (const auto &root : roots) {
+        if (root.startsWith("/run/"))
+            continue;
+        const QDir dir(root);
+        for (const auto &name : dir.entryList({"*.wants", "*.requires", "*.upholds"}, QDir::Dirs | QDir::CaseSensitive)) {
+            const QDir links(dir.filePath(name));
+            if (parentMasked(name))
+                continue;
+            if (!links.isReadable())
+                e.unitErrors << i18n("Permission denied for %1", links.path());
+            for (const auto &link : links.entryInfoList({"*.swap"}, QDir::Files | QDir::System | QDir::CaseSensitive)) {
+                const auto key = name + '/' + link.fileName();
+                if (seen.contains(key))
+                    continue;
+                seen.insert(key);
+                if (link.isSymbolicLink() && (!link.exists() || link.size() > 0))
+                    requests.insert(link.fileName());
+            }
+        }
+        auto files = dir.entryList(unitFiles, QDir::Files | QDir::System | QDir::CaseSensitive);
+        for (const auto &name : dir.entryList(dropinDirs, QDir::Dirs | QDir::CaseSensitive)) {
+            if (parentMasked(name))
+                continue;
+            const QDir dropins(dir.filePath(name));
+            if (!dropins.isReadable())
+                e.unitErrors << i18n("Permission denied for %1", dropins.path());
+            for (const auto &file : dropins.entryList({"*.conf"}, QDir::Files | QDir::System | QDir::CaseSensitive))
+                files << name + '/' + file;
+        }
+        for (const auto &file : std::as_const(files)) {
+            if (seen.contains(file))
+                continue;
+            seen.insert(file);
+            const auto path = dir.filePath(file);
+            if (!QFileInfo(path).isFile())
+                continue;
+            auto config = readFile(path);
+            if (!config.error.isEmpty()) {
+                e.unitErrors << file + " — " + config.error;
+                continue;
+            }
+            if (!config.text.contains(".swap") && !config.text.contains('%'))
+                continue;
+            const auto owner = file.section('/', 0, 0);
+            const bool dropIn = owner.endsWith(".d");
+            const auto unit = dropIn ? owner.chopped(2) : owner;
+            const auto type = unit.section('.', -1);
+            const auto stem = unit.section('.', 0, -2);
+            // Type and prefix drop-ins do not identify a single unit.
+            const bool shared = dropIn && (stem.isEmpty() || stem.endsWith('-'));
+            const auto prefix = stem.section('@', 0, 0);
+            static const QRegularExpression comments(R"((?m)^[ \t]*[#;][^\n]*\n?)");
+            static const QRegularExpression dependency(R"(^(?:Wants|Requires|BindsTo|Upholds|OnSuccess|OnFailure)\s*=)");
+            QString section;
+            config.text.replace("\r\n", "\n").remove(comments).replace("\\\n", " ");
+            for (const auto &line : config.text.split('\n')) {
+                const auto part = line.trimmed();
+                if (part.startsWith('['))
+                    section = part;
+                const bool trigger = (type == "timer" && section == "[Timer]") || (type == "path" && section == "[Path]");
+                if ((section == "[Unit]" && dependency.match(part).hasMatch()) || (trigger && part.section('=', 0, 0).trimmed() == "Unit")) {
+                    for (auto name : part.section('=', 1).simplified().split(' ')) {
+                        // systemd rejects unescaped instances in unit names.
+                        if (name.contains("%I"))
+                            continue;
+                        name.replace("%n", "%N." + type);
+                        if (!shared) {
+                            name.replace("%p", prefix).replace("%j", prefix.section('-', -1));
+                            if (stem != prefix + '@')
+                                name.replace("%i", stem.section('@', 1)).replace("%N", stem);
+                        }
+                        // Only the literal tail after the last specifier is fixed.
+                        const auto last = name.lastIndexOf('%');
+                        if (name.endsWith(".swap") || (last >= 0 && QStringLiteral(".swap").endsWith(name.mid(last + 2))))
+                            requests.insert(name);
+                    }
+                }
+            }
+        }
+    }
+    e.wantedUnits = requests.values();
+    e.wantedUnits.sort();
 }
 
 void identify(Tpm &device)
@@ -278,6 +385,11 @@ void Probe::readBootFlags(Evidence &e, const QString &root)
         e.secureBoot = 1;
 }
 
+QString btrfsTool()
+{
+    return QFileInfo("/usr/bin/btrfs").isExecutable() ? "/usr/bin/btrfs" : "/usr/sbin/btrfs";
+}
+
 QString btrfsIssue(const QString &path)
 {
     QString error;
@@ -300,6 +412,17 @@ Evidence Probe::activity()
     return e;
 }
 
+static const QRegularExpression resumeAssignment(R"((?:^|\n)(?!\s*#)[^\n]*\bRESUME\s*=)");
+
+bool Evidence::allowsAutomaticResume() const
+{
+    // A pending boot change prevents selection without changing the running policy.
+    QString issue;
+    return automaticResume && initResume.error.isEmpty() && !initResume.text.contains(resumeAssignment)
+        && grub.error.isEmpty() && kernelCmdline.error.isEmpty()
+        && Sleep::startupOverrides(grub.text, kernelCmdline.text, issue).isEmpty() && issue.isEmpty();
+}
+
 Evidence Probe::collect() const
 {
     Evidence e = activity();
@@ -311,6 +434,7 @@ Evidence Probe::collect() const
     e.commandLine = readFile("/proc/cmdline");
     e.grub = readFile("/etc/default/grub", true);
     QString adminGrub = e.grub.text;
+    auto appendAt = adminGrub.size();
     const QDir grubDefaults("/etc/default/grub.d");
     if (grubDefaults.exists() && !grubDefaults.isReadable())
         e.grub.error = i18n("Permission denied");
@@ -319,8 +443,11 @@ Evidence Probe::collect() const
         const auto part = QFileInfo(path).isFile() ? readFile(path) : Reading{{}, i18n("Cannot read this source")};
         if (!part.error.isEmpty())
             e.grub.error = part.error;
-        if (path != Sleep::grub)
+        if (path != Sleep::grub) {
             adminGrub += "\n" + part.text;
+            if (path < Sleep::grub)
+                appendAt = adminGrub.size();
+        }
         e.grub.text += "\n" + part.text;
     }
     e.kernelCmdline = readFile("/etc/kernel/cmdline", true);
@@ -338,7 +465,7 @@ Evidence Probe::collect() const
     e.sleepGrub = managedFile(Sleep::grub);
     e.sleepInit = managedFile(Sleep::init);
     e.sleepPolicy = managedFile(Sleep::policy);
-    e.sleepModes = readFile("/sys/power/disk").text.remove('[').remove(']').split(' ', Qt::SkipEmptyParts);
+    e.sleepModes = readFile("/sys/power/disk").text.remove('[').remove(']').simplified().split(' ', Qt::SkipEmptyParts);
     e.sleepModes = e.sleepModes.filter(QRegularExpression("^(platform|shutdown|reboot|suspend)$"));
     const QDir variables("/sys/firmware/efi/efivars");
     if (!variables.entryList({"StubInfo-*", "LoaderEntrySelected-*"}, QDir::Files).isEmpty()
@@ -350,34 +477,53 @@ Evidence Probe::collect() const
     // Mirror mkinitramfs: local files mask vendor files of the same name.
     const QDir local("/etc/initramfs-tools/conf.d");
     static const QRegularExpression namePattern("^[a-zA-Z0-9][a-zA-Z0-9._-]*$");
-    static const QRegularExpression assignment(R"((?:^|\n)(?!\s*#)[^\n]*\bRESUME\s*=)");
-    auto collectResume = [&](const QString &path) {
-        const auto input = readFile(path);
-        if (!input.error.isEmpty()) {
-            e.sleepError = i18n("Cannot verify the managed sleep settings.");
-            if (path.endsWith("/resume"))
-                e.initResume.error = input.error;
-        }
+    auto collectResume = [&](const QString &path, bool optional = false) {
+        const auto input = readFile(path, optional);
+        if (!input.error.isEmpty())
+            e.initResume.error = path + " — " + input.error;
         if (path.endsWith("/resume") || input.text.contains("RESUME"))
             e.initResume.text += "\n" + input.text;
-        if (path != Sleep::init && input.text.contains(assignment))
+        if (path != Sleep::init && input.text.contains(resumeAssignment))
             e.sleepError = i18n("An administrator sets resume arguments outside this page. Check the boot configuration.");
     };
-    if (QFileInfo::exists("/etc/initramfs-tools/initramfs.conf"))
-        collectResume("/etc/initramfs-tools/initramfs.conf");
+    collectResume("/etc/initramfs-tools/initramfs.conf", true);
     for (const auto &dir : {QDir("/usr/share/initramfs-tools/conf.d"), local}) {
+        if (dir.exists() && !dir.isReadable())
+            e.initResume.error = dir.path() + " — " + i18n("Permission denied");
         for (const auto &name : dir.entryList(QDir::Files, QDir::Name)) {
             if (namePattern.match(name).hasMatch() && !name.contains(".dpkg-") && (dir == local || !local.exists(name)))
                 collectResume(dir.filePath(name));
         }
     }
-    static const QRegularExpression overrideArgs(R"((?:^|[\s"'])(?:noresume\b|nohibernate\b|hibernate=no(?:resume)?\b|resume(?:[_-]offset)?=))");
-    auto bootLines = (adminGrub + "\n" + e.kernelCmdline.text).split('\n');
-    bootLines.removeIf([](const QString &line) { return line.trimmed().startsWith('#'); });
-    if (bootLines.join('\n').contains(overrideArgs))
+    QString grubIssue;
+    const bool overrideResume = !Sleep::startupOverrides(adminGrub, e.kernelCmdline.text, grubIssue).isEmpty() || !grubIssue.isEmpty();
+    if (!grubIssue.isEmpty())
+        e.sleepError = grubIssue;
+    else if (overrideResume)
         e.sleepError = i18n("An administrator sets resume arguments outside this page. Check the boot configuration.");
+    else if (e.sleepError.isEmpty()) {
+        // Try the managed append in load order. A later assignment or an earlier -- can hide it.
+        const auto append = Sleep::bootConfig({}, {}, 0);
+        adminGrub.insert(appendAt, "\n" + append);
+        if (Sleep::grubArguments(adminGrub, grubIssue, append) != QStringList{"noresume"} || !grubIssue.isEmpty())
+            e.sleepError = i18n("GRUB would ignore the resume settings. Check the command line and file order in /etc/default/grub.d.");
+    }
+    if (!e.initResume.error.isEmpty())
+        e.sleepError = e.initResume.error;
     e.systemSleep = run("/usr/bin/systemd-analyze", {"cat-config", "--tldr", "systemd/sleep.conf"});
     const auto &config = e.systemSleep;
+    // systemd 255+ can store the swap location in EFI just before sleep.
+    // An initrd run of systemd alone does not prove it included the resume module.
+    struct statfs vars {};
+    if (e.resume.text == "0:0" && Sleep::startupArguments(e.commandLine.text).isEmpty()
+        && !statfs("/sys/firmware/efi/efivars", &vars)
+        && vars.f_type == EFIVARFS_MAGIC && !(vars.f_flags & ST_RDONLY)
+        && QFileInfo("/usr/lib/systemd/system-generators/systemd-hibernate-resume-generator").isExecutable()) {
+        const auto manager = run("/usr/bin/systemctl", {"show", "-p", "Version", "-p", "InitRDGeneratorsStartTimestampMonotonic"});
+        const auto version = QRegularExpression("(?m)^Version=([0-9]+)").match(manager.text).captured(1).toInt();
+        e.automaticResume = manager.error.isEmpty() && version >= 255
+            && manager.text.contains(QRegularExpression("(?m)^InitRDGeneratorsStartTimestampMonotonic=[1-9][0-9]*$"));
+    }
     if (QFileInfo(Sleep::policy).isSymLink() || (QFileInfo::exists(Sleep::policy) && e.sleepPolicy.isNull()))
         e.systemSleep.error = i18n("Cannot verify the managed sleep settings.");
     auto other = config.text;
@@ -438,7 +584,7 @@ Mapping Probe::mapFile(const QString &path) const
         return {{}, {}, {{}, i18n("Not a regular file")}};
     QStorageInfo storage(path);
     Mapping result{QString::fromLocal8Bit(storage.device()), QString::fromLatin1(storage.fileSystemType()), {}, sysconf(_SC_PAGESIZE)};
-    if (result.filesystem != "ext4" && result.filesystem != "btrfs") {
+    if (result.filesystem != "ext4" && result.filesystem != "xfs" && result.filesystem != "btrfs") {
         result.position.error = storage.isValid() ? i18n("Unsupported filesystem") : i18n("Cannot identify the backing filesystem");
         return result;
     }
@@ -451,7 +597,7 @@ Mapping Probe::mapFile(const QString &path) const
         }
     }
     if (result.filesystem == "btrfs") {
-        result.position = run("/usr/bin/btrfs", {"inspect-internal", "map-swapfile", "-r", path});
+        result.position = run(btrfsTool(), {"inspect-internal", "map-swapfile", "-r", path});
         return result;
     }
     const int fd = open(name, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);

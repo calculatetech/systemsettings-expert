@@ -14,16 +14,24 @@
 namespace {
 struct Section {
     QString title, icon;
-    QVariantList rows;
+    QVariantList rows, details;
 
     void add(const QString &label, const QString &value)
     {
         rows << QVariantMap{{"label", label}, {"value", value}};
     }
 
+    void detail(const QString &label, const QString &value)
+    {
+        details << QVariantMap{{"label", label}, {"value", value}};
+    }
+
     QVariant render() const
     {
-        return QVariantMap{{"title", title}, {"icon", icon}, {"rows", rows}};
+        QVariantMap section{{"title", title}, {"icon", icon}, {"rows", rows}};
+        if (!details.isEmpty())
+            section.insert("details", details);
+        return section;
     }
 };
 
@@ -135,7 +143,7 @@ QString kind(const Swap &a)
     return a.device->type.isEmpty() ? unknown() : a.device->type;
 }
 
-enum class Syntax { Kernel, Display, Assignment };
+enum class Syntax { Kernel, Generator, Display, Assignment };
 
 bool argumentSpace(QChar c, Syntax syntax)
 {
@@ -167,11 +175,21 @@ QStringList words(const QString &input, Syntax syntax, QString *shellPrefix = nu
         const QChar c = line.at(i);
         const bool separator = shell && quote.isNull() && QStringLiteral(";&|<>()").contains(c);
         const bool space = separator || argumentSpace(c, syntax);
-        const bool singleQuote = c == '\'' && (syntax == Syntax::Assignment
+        const bool singleQuote = c == '\'' && (syntax == Syntax::Assignment || syntax == Syntax::Generator
             || (syntax == Syntax::Display && (word.isEmpty() || word.endsWith('='))));
         if (syntax == Syntax::Assignment && quote.isNull()) {
             if (c == '#' && (shell ? !shell->inWord : word.isEmpty()))
                 break;
+            if (shell && shell->inWord && c == '$') {
+                // A simple $(...) runs in a subshell. Keep it literal so the value itself still counts as dynamic.
+                static const QRegularExpression substitution(R"re(^\$\((?:[^()'"\\#`]|'[^']*'|"[^"()\\`]*")*\))re");
+                const auto match = substitution.matchView(QStringView(line).sliced(i));
+                if (match.hasMatch()) {
+                    word += match.capturedView();
+                    i += match.capturedLength() - 1;
+                    continue;
+                }
+            }
             if (c == ';' && (shell || shellPrefix)) {
                 const auto tail = QStringView(line).sliced(i + 1).trimmed();
                 if (tail.isEmpty() || tail.startsWith('#'))
@@ -243,7 +261,10 @@ QStringList words(const QString &input, Syntax syntax, QString *shellPrefix = nu
     }
     if (kernel && !quote.isNull() && word.startsWith('"'))
         word.remove(0, 1);
-    if (quote.isNull() && !word.isEmpty())
+    if ((quote.isNull() || syntax == Syntax::Generator) && !word.isEmpty())
+        result << word;
+    else if (kernel && (word.startsWith("noresume") || word.startsWith("nohibernate") || word.startsWith("hibernate=")))
+        // Linux still reads these flags. resumeArguments keeps only the recognized flag.
         result << word;
     else if (!quote.isNull() && (word.startsWith("resume=") || word.startsWith("resume_offset=") || word.startsWith("resume-offset=")
                                  || word.startsWith("noresume=") || word.startsWith("nohibernate=")))
@@ -391,11 +412,11 @@ bool number(const QString &text)
     return ok && !text.startsWith('-');
 }
 
-Section resumeStatus(Snapshot &s)
+Section resumeStatus(Snapshot &s, bool administrator, const Swap *&selected)
 {
     const auto &e = s.evidence;
     Section status{i18n("Resume target"), "system-suspend-hibernate"};
-    const auto arguments = Sleep::liveArguments(e);
+    const auto arguments = Sleep::kernelArguments(e.commandLine.text);
     const auto shown = visibleArguments(e.commandLine.text, arguments, s);
     const auto cmd = values(arguments, "resume");
     const auto offsets = values(arguments, "resume_offset");
@@ -421,13 +442,13 @@ Section resumeStatus(Snapshot &s)
     const bool missingOffset = offsets.isEmpty() && argument.isEmpty() && live && !kernelOffsetKnown;
     const QString offset = offsets.value(0, argument.isEmpty() && live ? e.offset.text : "0");
 
-    status.add(i18n("Kernel arguments"), !e.commandLine.error.isEmpty() ? e.commandLine.error
+    status.detail(i18n("Kernel arguments"), !e.commandLine.error.isEmpty() ? e.commandLine.error
                : arguments.isEmpty() ? i18n("No resume arguments") : shown.isEmpty() ? i18n("Hidden") : shown.join(' '));
-    status.add(i18n("initramfs-tools"), !e.initResume.error.isEmpty() ? e.initResume.error
+    status.detail(i18n("initramfs-tools"), !e.initResume.error.isEmpty() ? e.initResume.error
                : dynamicResume ? unknown()
                : configured.isEmpty() ? i18n("No explicit RESUME in conf.d/resume") : init);
-    status.add(i18n("Kernel device"), reading(e.resume));
-    status.add(i18n("Kernel offset (pages)"), reading(e.offset));
+    status.detail(i18n("Kernel device"), reading(e.resume));
+    status.detail(i18n("Kernel offset (pages)"), reading(e.offset));
 
     bool conflict = cmd.size() > 1 || offsets.size() > 1 || cmd.contains("") || (!missingOffset && !number(offset))
         || (!configured.isEmpty() && !dynamicResume && init.isEmpty());
@@ -443,7 +464,7 @@ Section resumeStatus(Snapshot &s)
         if (args.isEmpty() && !fullLine)
             return;
         const auto visible = fullLine ? visibleArguments(kernelLine, args, s) : args;
-        status.add(name, args.isEmpty() ? i18n("No resume arguments") : visible.isEmpty() ? i18n("Hidden") : visible.join(' '));
+        status.detail(name, args.isEmpty() ? i18n("No resume arguments") : visible.isEmpty() ? i18n("Hidden") : visible.join(' '));
         const auto devices = values(args, "resume");
         const auto positions = values(args, "resume_offset");
         conflict |= devices.contains("") || (target.isEmpty() && !positions.isEmpty());
@@ -467,36 +488,13 @@ Section resumeStatus(Snapshot &s)
             conflict = true;
         }
     };
-    QString grubOptions, grubIssue;
-    for (const auto key : {"GRUB_CMDLINE_LINUX=", "GRUB_CMDLINE_LINUX_DEFAULT="}) {
-        if (words(grubOptions, Syntax::Assignment).contains("--"))
-            break;
-        bool uncertain = false;
-        auto assignment = lastAssignment(e.grub.text, key, uncertain);
-        QString appended;
-        // Only expand our validated literal append. Parse the previous value with the same shell restrictions.
-        if (!e.sleepGrub.isEmpty() && assignment.startsWith("GRUB_CMDLINE_LINUX=")
-            && assignment == e.sleepGrub.section('\n', 1) && Sleep::settings(e)["error"].toString().isEmpty()
-            && e.grub.text.count(e.sleepGrub) == 1 && e.grub.text.count(assignment) == 1) {
-            appended = assignment.section(' ', 1).chopped(1);
-            assignment = lastAssignment(e.grub.text.left(e.grub.text.indexOf(e.sleepGrub)), key, uncertain);
-        }
-        QString prefix;
-        const auto parsed = words(assignment, Syntax::Assignment, &prefix);
-        if (uncertain || (!assignment.isEmpty() && parsed.size() != 1)) {
-            grubIssue = i18n("Incomplete GRUB command line. Check the generated boot entry.");
-            break;
-        }
-        if (!prefix.isEmpty() && !words(grubOptions + prefix, Syntax::Assignment).contains("--")) {
-            grubIssue = i18n("GRUB refers to another command line. Check the generated boot entry.");
-            break;
-        }
-        grubOptions += parsed.value(0).section('=', 1) + ' ' + appended + ' ';
-    }
+    QString grubIssue;
+    const auto managed = !e.sleepGrub.isEmpty() && Sleep::settings(e)["error"].toString().isEmpty() ? e.sleepGrub : QString();
+    const auto grubArgs = Sleep::grubArguments(e.grub.text, grubIssue, managed);
     if (!grubIssue.isEmpty())
         status.add("/etc/default/grub", grubIssue);
-    checkBootSource("/etc/default/grub", e.grub, resumeArguments(words(grubOptions, Syntax::Assignment)), grubIssue.isEmpty());
-    checkBootSource("/etc/kernel/cmdline", e.kernelCmdline, resumeArguments(words(kernelLine, Syntax::Kernel)),
+    checkBootSource("/etc/default/grub", e.grub, grubArgs, grubIssue.isEmpty());
+    checkBootSource("/etc/kernel/cmdline", e.kernelCmdline, Sleep::kernelArguments(kernelLine),
                     true, !e.kernelCmdline.text.isNull());
     if (!argument.isEmpty() && !init.isEmpty() && init != "auto" && init != argument
         && (!device || device != s.resolve(init))) {
@@ -520,10 +518,13 @@ Section resumeStatus(Snapshot &s)
     const bool missingSource = !kernelDeviceKnown || !e.commandLine.error.isEmpty() || !e.initResume.error.isEmpty() || dynamicResume
         || !e.grub.error.isEmpty() || !grubIssue.isEmpty() || !e.kernelCmdline.error.isEmpty();
     if (target.isEmpty()) {
-        if (!offsets.isEmpty())
+        const bool automatic = e.allowsAutomaticResume();
+        if (!offsets.isEmpty() || (automatic && kernelOffsetKnown && e.offset.text != "0"))
             status.add(unknown(), i18n("A resume offset needs a device. Check the boot arguments and initramfs settings."));
-        else if (missingSource)
+        else if (missingSource || (automatic && !kernelOffsetKnown))
             status.add(unknown(), i18n("Check device identity, configuration access and the physical mapping."));
+        else if (automatic)
+            status.add(i18n("Selection"), i18n("Automatic (systemd and EFI)"));
         else
             status.add(i18n("Selection"), i18n("No static target detected. Check automatic resume support in the boot environment."));
         return status;
@@ -562,10 +563,14 @@ Section resumeStatus(Snapshot &s)
         return status;
     }
     auto &a = *(exact.isEmpty() ? candidates.first() : exact.first());
+    selected = &a;
     status.add(i18n("Swap area"), a.path);
     if (s.volatileSwap(a)) {
         a.role = i18n("Blocked");
         status.add(a.role, i18n("This swap area cannot reliably retain a readable image across a restart."));
+    } else if (!administrator && a.file && !a.pages && a.mapError == i18n("Permission denied")) {
+        a.role = unknown();
+        status.add(i18n("Permission denied"), i18n("Choose Check as Administrator to verify the swap file location."));
     } else if (!a.pages || !device || (exact.isEmpty() && unknownFile)
                || missingSource || !kernelOffsetKnown || !s.storageIssues.isEmpty()) {
         a.role = unknown();
@@ -583,7 +588,7 @@ Section resumeStatus(Snapshot &s)
         QString preview = "resume=" + (quote ? '"' + spec + '"' : spec);
         if (a.file)
             preview += " resume_offset=" + QString::number(*a.pages);
-        status.add(i18n("Correction preview"), preview);
+        status.detail(i18n("Correction preview"), preview);
         status.add({}, i18n("Review the boot parameters and initramfs with an administrator. This preview changes nothing."));
     } else {
         a.role = i18n("Target matches");
@@ -604,9 +609,9 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
     const auto free = s.memory.value("SwapFree", -1);
     memory.add(i18n("Total swap"), sizeText(total));
     memory.add(i18n("Used swap"), sizeText(free >= 0 && free <= total ? total - free : -1));
-    memory.add({}, i18n("Linux uses higher swap priorities first. Startup settings can differ from current use."));
     vm << memory.render();
-    hib << resumeStatus(s).render();
+    const Swap *selected = nullptr;
+    auto resume = resumeStatus(s, administrator, selected);
     const auto gaps = s.storageIssues + s.swapIssues;
     auto memoryGaps = gaps;
     if (!e.memory.error.isEmpty())
@@ -618,16 +623,22 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
     issues(hib, gaps);
 
     Section sleep{i18n("Hibernation support"), "preferences-system-power-management"};
-    sleep.add(i18n("Secure Boot"), e.secureBoot < 0 ? unknown() : e.secureBoot ? i18n("Enabled") : i18n("Disabled"));
+    sleep.add(i18n("Secure Boot"), e.secureBoot < 0 ? (e.secureBootDenied ? i18n("Permission denied") : unknown())
+                                                  : e.secureBoot ? i18n("Enabled") : i18n("Disabled"));
     const auto mode = e.lockdown.text.section('[', 1, 1).section(']', 0, 0);
     sleep.add(i18n("Kernel lockdown"), !e.lockdown.error.isEmpty() ? e.lockdown.error
         : mode == "none" ? i18n("Disabled") : mode == "integrity" || mode == "confidentiality" ? mode : unknown());
-    sleep.add(i18n("Kernel sleep states"), reading(e.states));
-    if (!e.states.text.isEmpty() && !e.states.text.split(' ').contains("disk"))
-        sleep.add(i18n("Unsupported"), i18n("The kernel does not list disk sleep."));
-    sleep.add(administrator ? i18n("logind CanHibernate (administrator)") : i18n("logind CanHibernate"), reading(e.logind));
+    sleep.detail(i18n("Kernel sleep states"), reading(e.states));
+    if (!e.states.text.isEmpty() && !e.states.text.simplified().split(' ').contains("disk"))
+        sleep.detail(i18n("Unsupported"), i18n("The kernel does not list disk sleep."));
+    else if ((mode == "integrity" || mode == "confidentiality") && e.states.text.simplified().split(' ').contains("disk")
+             && !e.sleepModes.isEmpty())
+        sleep.add({}, i18n("This kernel offers hibernation with lockdown active. Check how it protects the saved memory image."));
+    sleep.detail(administrator ? i18n("logind CanHibernate (administrator)") : i18n("logind CanHibernate"), reading(e.logind));
     if (e.logind.text == "challenge")
         sleep.add({}, i18n("Hibernation requires authorization."));
+    else if (e.logind.text.contains("inhibit"))
+        sleep.add({}, i18n("An application is blocking hibernation. Close it and refresh."));
     else if (e.logind.text == "no" || e.logind.text == "na")
         sleep.add({}, i18n("logind does not offer hibernation. Check sleep policy, permissions and kernel support."));
     bool active = false, persistent = false;
@@ -639,7 +650,7 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
         vm << Section{i18n("No active swap"), "dialog-information"}.render();
     if (!persistent && s.activityKnown)
         sleep.add(i18n("Blocked"), i18n("Use persistent swap on disk. The same data and any required unlock key must survive a restart."));
-    sleep.add({}, i18n("A hibernation image must fit in one swap area. Capacity alone cannot confirm that resume works."));
+    sleep.detail({}, i18n("A hibernation image must fit in one swap area. Capacity alone cannot confirm that resume works."));
     hib << sleep.render();
     for (const auto &a : s.swaps) {
         // A possible block alias makes both the configured entry's activity and the active area's owner uncertain.
@@ -673,15 +684,15 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
             continue;
         }
         if (a.device) {
-            area.add(i18n("Device"), a.device->path);
-            area.add(i18n("Identifier"), a.device->id());
+            area.detail(i18n("Device"), a.device->path);
+            area.detail(i18n("Identifier"), a.device->id());
         } else if (!a.backing.isEmpty()) {
-            area.add(i18n("Device"), a.backing);
+            area.detail(i18n("Device"), a.backing);
         } else if (!a.file) {
             area.add(i18n("Warning"), i18n("Device missing or unavailable. Check the disk and its identifier."));
         }
         if (a.file)
-            area.add(i18n("Filesystem"), a.filesystem.isEmpty() ? unknown() : a.filesystem);
+            area.detail(i18n("Filesystem"), a.filesystem.isEmpty() ? unknown() : a.filesystem);
         if (!a.active && !a.file && a.device)
             area.add(i18n("Device capacity"), sizeText(a.device->bytes));
         else
@@ -689,17 +700,20 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
         if (a.active)
             area.add(i18n("Used"), sizeText(a.used));
         if (!a.zram)
-            area.add(i18n("Encryption"), encryption(a.device, s));
+            area.detail(i18n("Encryption"), encryption(a.device, s));
         if (a.file && a.active)
-            area.add(i18n("Physical offset (pages)"), a.pages ? QString::number(*a.pages) : a.mapError);
+            area.detail(i18n("Physical offset (pages)"), a.pages ? QString::number(*a.pages) : a.mapError);
         const bool zram = onZram(a, s);
         const bool volatileStorage = zram || onRamDisk(a, s);
-        area.add(i18n("Resume role"), volatileStorage || (a.device && a.device->ephemeral) ? i18n("Blocked")
+        area.detail(i18n("Resume role"), volatileStorage || (a.device && a.device->ephemeral) ? i18n("Blocked")
                  : a.role.isEmpty() ? i18n("No confirmed selection") : a.role);
-        Section detail = area;
+        Section other = area;
+        auto &detail = selected == &a ? resume : other;
+        if (selected == &a)
+            resume.details += area.rows + area.details;
         if (a.active)
-            area.add(i18n("Current priority"), a.priority);
-        area.add(i18n("Configuration"), !a.configuration.isEmpty() ? a.configuration.join("\n")
+            area.detail(i18n("Current priority"), a.priority);
+        area.detail(i18n("Configuration"), !a.configuration.isEmpty() ? a.configuration.join("\n")
                  : a.zram ? i18n("Dynamic zram, manager unknown")
                  : possibleAlias || !s.swapIssues.isEmpty() ? unknown() : i18n("No startup entry detected"));
         vm << area.render();
@@ -713,8 +727,10 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
             detail.add({}, uncertainBacking(a.device, s)
                        ? i18n("Some backing devices may be unencrypted. Check them before hibernating.")
                        : i18n("Plaintext swap can expose memory contents. Check encryption before hibernating."));
-        hib << detail.render();
+        if (selected != &a)
+            hib << detail.render();
     }
+    hib.prepend(resume.render());
 }
 
 QVariantList volumes(const Snapshot &s)
@@ -776,8 +792,12 @@ QVariantList volumes(const Snapshot &s)
             item.insert("luks", QVariantMap{{"number", d.number}, {"uuid", d.uuid}});
         const bool root = identified && s.suppliesRoot(d);
         if (identified && (d.type == "disk" || d.type == "part")
-            && (root || (s.suppliesBoot(d) != true && !mounts.contains("/boot") && !mounts.contains("/boot/efi"))))
+            && (root || (s.suppliesBoot(d) != true && !mounts.contains("/boot") && !mounts.contains("/boot/efi")))) {
             item.insert("driveUnlock", true);
+            item.insert("location", mounts.isEmpty() ? labels.join(", ") : mounts.join(", "));
+            if (!root && mappings.isEmpty())
+                item.insert("securityKey", true);
+        }
         if (root)
             item.insert("systemDrive", true);
         page << item;
@@ -851,7 +871,7 @@ bool Snapshot::suppliesRoot(const Device &device) const
 
 bool Snapshot::loopBacked(const Device *device, const QString &path) const
 {
-    // Inactive and proposed swap files have no extent mapping. Use the most specific mount for display only.
+    // A stacked mount can list the same path twice. Without a mapping, keep any possible loop hidden.
     if (!device && path.startsWith('/') && !path.startsWith("/dev/")) {
         const QFileInfo info(path);
         auto file = info.canonicalFilePath();
@@ -862,7 +882,7 @@ bool Snapshot::loopBacked(const Device *device, const QString &path) const
         qsizetype longest = 0;
         for (const auto &candidate : devices) {
             for (const auto &mount : candidate.mounts) {
-                if (mount.size() > longest && mount.startsWith('/')
+                if (mount.size() >= longest && mount.startsWith('/') && (mount.size() > longest || loopBacked(&candidate))
                     && (mount == "/" || file == mount || file.startsWith(mount + '/'))) {
                     device = &candidate;
                     longest = mount.size();
@@ -881,9 +901,99 @@ bool Snapshot::volatileSwap(const Swap &area) const
     return onZram(area, *this) || onRamDisk(area, *this) || (area.device && area.device->ephemeral);
 }
 
-QStringList Sleep::liveArguments(const Evidence &e)
+static QStringList grubCommandLines(const QString &text, QString &issue, const QString &managed, bool normalOnly)
 {
-    return resumeArguments(words(e.commandLine.text, Syntax::Kernel));
+    issue.clear();
+    const auto option = [&](const QString &key, const QString &before = {}) -> QString {
+        if (!issue.isEmpty() || (normalOnly && words(before, Syntax::Assignment).contains("--")))
+            return {};
+        bool uncertain = false;
+        auto assignment = lastAssignment(text, key, uncertain);
+        QString appended;
+        // Only expand our validated literal append. Parse the previous value with the same shell restrictions.
+        if (!managed.isEmpty() && assignment.startsWith("GRUB_CMDLINE_LINUX=")
+            && assignment == managed.section('\n', 1)
+            && text.count(managed) == 1 && text.count(assignment) == 1) {
+            appended = assignment.section(' ', 1).chopped(1);
+            assignment = lastAssignment(text.left(text.indexOf(managed)), key, uncertain);
+        }
+        QString prefix;
+        const auto parsed = words(assignment, Syntax::Assignment, &prefix);
+        if (uncertain || (!assignment.isEmpty() && parsed.size() != 1)) {
+            issue = i18n("Incomplete GRUB command line. Check the generated boot entry.");
+            return {};
+        }
+        if (!prefix.isEmpty() && (!normalOnly || !words(before + prefix, Syntax::Assignment).contains("--"))) {
+            issue = i18n("GRUB refers to another command line. Check the generated boot entry.");
+            return {};
+        }
+        auto value = parsed.value(0).section('=', 1);
+        if (!appended.isEmpty())
+            value += ' ' + appended;
+        return value;
+    };
+    const auto common = option("GRUB_CMDLINE_LINUX=");
+    const auto defaults = option("GRUB_CMDLINE_LINUX_DEFAULT=", common + ' ');
+    QStringList lines{common + ' ' + defaults};
+    if (normalOnly)
+        return lines;
+
+    // A -- or a comment ends only its own entry. GRUB prepends recovery flags.
+    const auto recovery = option("GRUB_CMDLINE_LINUX_RECOVERY=");
+    if (!recovery.isEmpty())
+        lines << recovery + ' ' + common;
+    const auto xen = option("GRUB_CMDLINE_LINUX_XEN_REPLACE=");
+    const auto xenDefaults = option("GRUB_CMDLINE_LINUX_XEN_REPLACE_DEFAULT=");
+    if (!xen.isEmpty() || !xenDefaults.isEmpty()) {
+        const auto &base = xen.isEmpty() ? common : xen;
+        lines << base + ' ' + (xenDefaults.isEmpty() ? defaults : xenDefaults);
+        if (!recovery.isEmpty())
+            lines << recovery + ' ' + base;
+    }
+    return lines;
+}
+
+QStringList Sleep::grubArguments(const QString &text, QString &issue, const QString &managed)
+{
+    return resumeArguments(words(grubCommandLines(text, issue, managed, true).first(), Syntax::Assignment));
+}
+
+QStringList Sleep::kernelArguments(const QString &line)
+{
+    return resumeArguments(words(line, Syntax::Kernel));
+}
+
+// The systemd resume generator reads userspace arguments after -- as well.
+// Never display this additional input or use it to choose a device.
+static QStringList generatorArguments(const QStringList &args)
+{
+    // initramfs-tools also splits grouped arguments at whitespace.
+    const auto fields = args.join(' ').split(QRegularExpression("[ \t]+"));
+    return fields.filter(QRegularExpression("^(?:noresume$|resume=|resume[-_]offset=)"));
+}
+
+QStringList Sleep::startupArguments(const QString &line)
+{
+    return kernelArguments(line) + generatorArguments(words(line, Syntax::Generator));
+}
+
+QStringList Sleep::startupOverrides(const QString &grub, const QString &cmdline, QString &issue, const QString &managed)
+{
+    auto lines = cmdline.split('\n');
+    lines.removeIf([](const QString &line) { return line.trimmed().startsWith('#'); });
+    auto result = startupArguments(lines.join(' '));
+    for (const auto &line : grubCommandLines(grub, issue, managed, false)) {
+        auto args = words(line, Syntax::Assignment);
+        result += resumeArguments(args) + generatorArguments(args);
+        // GRUB quotes arguments containing spaces before Linux splits the command line by byte.
+        for (auto &arg : args) {
+            arg.replace("\\", "\\\\").replace("'", "\\'").replace("\"", "\\\"");
+            if (arg.contains(' '))
+                arg = '"' + arg + '"';
+        }
+        result += kernelArguments(args.join(' '));
+    }
+    return result;
 }
 
 Pages makePages(Snapshot &s, bool administrator)

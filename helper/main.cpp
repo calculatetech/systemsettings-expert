@@ -25,7 +25,6 @@
 #include <sys/stat.h>
 #include <sys/swap.h>
 #include <sys/sysmacros.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace {
@@ -53,6 +52,7 @@ bool replace(const QString &path, const QByteArray &bytes, const QByteArray &bef
 {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.flush()
+        || ((path == table || path == Sleep::policy) && QFileInfo::exists(path) && !preserveAttributes(path, file.handle()))
         || fsync(file.handle()) || (path == table && !matches(table, before)) || !file.commit())
         return false;
     return true;
@@ -119,6 +119,7 @@ public:
         struct stat st {};
         const bool exists = !lstat(QFile::encodeName(path), &st);
         if ((!exists && errno != ENOENT) || (exists && (!S_ISREG(st.st_mode) || st.st_uid || st.st_nlink != 1
+            || (path == Sleep::policy && (st.st_gid || (st.st_mode & 07111) || !preserveAttributes(path)))
             || (st.st_mode & 0022) || !run("/usr/bin/cp", {"-aT", "--remove-destination", path, saved}))))
             return false;
         QFile record(state + "pending");
@@ -153,14 +154,19 @@ public:
         return matches(unpack.path() + "/main" + conf, init) || matches(unpack.path() + conf, init);
     }
 
+    static bool writeSetting(const QString &file, const QByteArray &data)
+    {
+        const bool existing = QFileInfo::exists(file);
+        return replace(file, data) && (existing || chmod(QFile::encodeName(file), 0644) == 0) && matches(file, data);
+    }
+
     bool writePolicy(bool enabled, int minutes, const QString &mode)
     {
         const auto data = Sleep::policyConfig(enabled, minutes, mode).toUtf8() + '\n';
         if (!matches(Sleep::policy, data)) {
             const auto dir = "/etc/systemd/sleep.conf.d";
             if ((!QFileInfo::exists(dir) && (mkdir(dir, 0755) || chmod(dir, 0755))) || !save(Sleep::policy)
-                || !replace(Sleep::policy, data) || chmod(QFile::encodeName(Sleep::policy), 0644)
-                || !matches(Sleep::policy, data))
+                || !writeSetting(Sleep::policy, data))
                 return false;
         }
         Snapshot fresh;
@@ -207,10 +213,7 @@ public:
         }
         if (!save(config))
             return false;
-        auto output = [](const QString &file, const QByteArray &data) {
-            return replace(file, data) && chmod(QFile::encodeName(file), 0644) == 0 && matches(file, data);
-        };
-        if (!output(Sleep::grub, grub) || !output(Sleep::init, init) || !output(Sleep::policy, policy))
+        if (!writeSetting(Sleep::grub, grub) || !writeSetting(Sleep::init, init) || !writeSetting(Sleep::policy, policy))
             return false;
         for (const auto &kernel : kernels) {
             const auto version = kernel.mid(11);
@@ -241,9 +244,7 @@ public:
             if (foreign)
                 continue;
             if (entry.startsWith("linux ") && entry.contains("/vmlinuz-")) {
-                Evidence generated;
-                generated.commandLine.text = QString::fromUtf8(entry);
-                if (Sleep::liveArguments(generated) != QString::fromUtf8(args).split(' '))
+                if (Sleep::kernelArguments(QString::fromUtf8(entry)) != QString::fromUtf8(args).split(' '))
                     return false;
                 found = true;
             }
@@ -258,6 +259,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     const bool resize = size && !target.create;
     const bool restart = target.active && (!active || resize || target.priority != priority);
     const QString output = resize ? target.path + ".replacement" : target.path;
+    const auto parent = QFileInfo(target.path).path();
     const auto staged = QFile::encodeName(output);
     const auto path = QFile::encodeName(target.path);
     const auto exchange = [&] { return renameat2(AT_FDCWD, path, AT_FDCWD, staged, RENAME_EXCHANGE) == 0; };
@@ -266,15 +268,20 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         || (changeCache && (setup.compression < 0 || zswap < 0 || zswap > 1))
         || ((target.create || resize) ? (!active || size < 1 || size > setup.limit) : size != 0))
         return i18n("Invalid or unavailable swap settings. Refresh and check available space.");
+    if (setup.view["protectAuto"].toInt() > (target.active || target.boot ? 1 : 0)
+        && ((!target.active && active) || (!target.boot && boot)))
+        return i18n("Sleep settings may depend on swap. Check Hibernation before adding another area.");
     if (target.protectedResume && !resize && (restart || (target.boot && !boot)))
         return i18n("Cannot retire a possible resume target. Check Hibernation.");
     if (restart && !canStopSwap(setup.available, target.used))
         return i18n("Not enough available RAM to stop swap safely. Close applications and refresh.");
     if (!path.isEmpty() && !target.create && !validExisting(target))
         return i18n("Cannot confirm the swap signature, identity or ownership.");
+    if (resize && !preserveAttributes(target.path))
+        return i18n("Cannot safely preserve the swap file’s attributes.");
     if (resize && (QFileInfo::exists(output) || QFileInfo(output).isSymLink()
-        || (setup.filesystem == "btrfs" && (!btrfsIssue("/pse-swap").isEmpty()
-            || !run("/usr/bin/btrfs", {"subvolume", "show", "/pse-swap"})))))
+        || (setup.filesystem == "btrfs" && (!btrfsIssue(parent).isEmpty()
+            || !run(btrfsTool(), {"subvolume", "show", parent})))))
         return i18n("Check the swap directory and remove any conflict with the replacement path.");
     const auto updated = startupTable(setup, target, boot, bootPriority);
     const bool edit = updated != setup.fstab;
@@ -282,7 +289,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     if (edit && boot && !active && !target.active && target.number.isEmpty())
         return i18n("Activate this file now to verify it before changing startup settings.");
     if (edit && (lstat("/etc/fstab", &st) || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid
-                 || st.st_gid || (st.st_mode & 0022) || listxattr("/etc/fstab", nullptr, 0) != 0))
+                 || st.st_gid || (st.st_mode & 0022) || !preserveAttributes(table)))
         return i18n("Cannot safely preserve the startup file’s ownership or attributes.");
     if (mkdir(QFile::encodeName(state), 0700) && errno != EEXIST)
         return i18n("Cannot create a recovery directory.");
@@ -300,14 +307,14 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     auto apply = [&]() -> bool {
         if (target.create || resize) {
             if (setup.filesystem == "btrfs") {
-                if (!resize && !run("/usr/bin/btrfs", {"subvolume", "create", "/pse-swap"}))
+                if (!resize && !run(btrfsTool(), {"subvolume", "create", parent}))
                     return false;
                 subvolume = !resize;
-                if (!resize && chmod("/pse-swap", 0755))
+                if (!resize && chmod(QFile::encodeName(parent), 0755))
                     return false;
                 created = true;
-                if (!run("/usr/bin/btrfs", {"filesystem", "mkswapfile", "--size", QString::number(size) + "G", output})
-                    || !run("/usr/bin/btrfs", {"inspect-internal", "map-swapfile", "-r", output}))
+                if (!run(btrfsTool(), {"filesystem", "mkswapfile", "--size", QString::number(size) + "G", output})
+                    || !run(btrfsTool(), {"inspect-internal", "map-swapfile", "-r", output}))
                     return false;
             } else {
                 const int fd = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
@@ -323,6 +330,11 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
             candidate.path = output;
             if (!validExisting(candidate) || QFileInfo(output).size() != (qint64(size) << 30))
                 return false;
+            if (resize) {
+                QFile replacement(output);
+                if (!replacement.open(QIODevice::ReadOnly) || !preserveAttributes(target.path, replacement.handle()) || fsync(replacement.handle()))
+                    return false;
+            }
         }
         if (restart) {
             if (!stopSwap(target.path))
@@ -392,13 +404,13 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     if (created && restored && QFile::exists(output))
         restored = QFile::remove(output);
     if (subvolume && restored)
-        restored = run("/usr/bin/btrfs", {"subvolume", "delete", "/pse-swap"});
+        restored = run(btrfsTool(), {"subvolume", "delete", parent});
     if (restored && QFile::remove(state + "pending"))
         return i18n("The change failed. Previous settings were retained. Check disk space, swap support and startup settings.");
     return i18n("Recovery incomplete. Check active swap and /var/lib/plasma-system-extensions/pending with an administrator before restarting.");
 }
 
-Luks::Volume volumeFor(const QString &number, const QString &uuid, Luks::Startup &startup, bool creatingKey = false)
+Luks::Volume volumeFor(const QString &number, const QString &uuid, Luks::Startup &startup, bool creatingKey = false, bool securityKey = false)
 {
     Snapshot s;
     scan(s, Probe());
@@ -417,6 +429,8 @@ Luks::Volume volumeFor(const QString &number, const QString &uuid, Luks::Startup
         << e.grub.text << e.grub.error << e.kernelCmdline.text << e.kernelCmdline.error;
     Luks::Volume volume{d->kernel, uuid, context, s.fixedSlot(*d), s.suppliesBoot(*d)};
     startup.plan(s, *d, volume);
+    if (securityKey)
+        Luks::probeSecurityKey(volume);
     QDataStream stamp(&volume.dependencies, QIODevice::Append);
     // A new key is checked byte for byte during enrollment. Existing keys must match inspection.
     stamp << volume.root << volume.bootIssue << startup.action << volume.offline << (creatingKey ? QByteArray() : startup.keyIdentity);
@@ -455,11 +469,22 @@ public Q_SLOTS:
 
     QVariantMap InspectLuks(QString number, QString uuid)
     {
+        return inspectDrive(number, uuid, false);
+    }
+
+    QVariantMap InspectSecurityKey(QString number, QString uuid)
+    {
+        return inspectDrive(number, uuid, true);
+    }
+
+private:
+    QVariantMap inspectDrive(const QString &number, const QString &uuid, bool securityKey)
+    {
         idle.start();
         if (!allowed("luks.inspect"))
             return {};
         Luks::Startup startup;
-        auto info = Luks::inspect(volumeFor(number, uuid, startup), "/var/lib");
+        auto info = Luks::inspect(volumeFor(number, uuid, startup, false, securityKey), "/var/lib");
         if (info.contains("stamp")) {
             info.insert("startup", startup.summary);
             info.insert("toggle", startup.action);
@@ -468,23 +493,26 @@ public Q_SLOTS:
         return info;
     }
 
+public Q_SLOTS:
     QString Credential(QString number, QString uuid, QString stamp, QString action, int slot, int recovery,
                        QDBusUnixFileDescriptor socket)
     {
         idle.start();
         if (!QStringList{"verify", "add", "change", "remove", "backup", "restore", "start", "stop",
-                         "boot-pin", "boot-enroll", "boot-remove", "tpm-enroll", "tpm-pin", "tpm-remove", "tpm-unlock", "unlock"}.contains(action))
+                         "boot-pin", "boot-enroll", "boot-remove", "tpm-enroll", "tpm-pin", "tpm-remove", "tpm-unlock",
+                         "fido-enroll", "fido-remove", "fido-unlock", "unlock"}.contains(action))
             return i18n("Unknown passphrase action.");
         if (!allowed("luks." + action))
             return {};
         Luks::Credentials keys;
-        if (!keys.receive(socket.fileDescriptor(), action == "tpm-unlock"))
+        if (!keys.receive(socket.fileDescriptor(), action == "tpm-unlock" || action == "fido-unlock"))
             return i18n("Cannot read the passphrases. No changes were made.");
         Luks::Startup startup;
-        const auto volume = volumeFor(number, uuid, startup);
+        const bool fido = action.startsWith("fido-");
+        const auto volume = volumeFor(number, uuid, startup, false, fido);
         const auto current = [&] {
             Luks::Startup fresh;
-            return volumeFor(number, uuid, fresh, action == "start" && startup.enroll) == volume && connection().interface()->isServiceRegistered(message().service()).value();
+            return volumeFor(number, uuid, fresh, action == "start" && startup.enroll, fido) == volume && connection().interface()->isServiceRegistered(message().service()).value();
         };
         if (action == "start" || action == "stop") {
             if (action != startup.action)
@@ -616,7 +644,7 @@ public Q_SLOTS:
             return execute(setup, {}, 0, false, false, -1, -1, setup.compression, 0, {});
         for (const auto &t : setup.targets) {
             if (t.stamp == area && policy["supported"].toBool()
-                && (t.eligible || (create && t.create && !setup.view["zram"].toBool())))
+                && (t.eligible || (create && t.create && !t.uuid.isEmpty() && !setup.view["zram"].toBool())))
                 return execute(setup, t, t.create ? setup.view["sleep"].toInt() : 0, true, true,
                                t.priority, t.bootPriority, setup.compression, minutes, mode);
         }

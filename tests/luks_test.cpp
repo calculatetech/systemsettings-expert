@@ -68,6 +68,11 @@ private Q_SLOTS:
             QCOMPARE(crypt_keyslot_add_by_passphrase(cd, 1, "one", 3, "one", 3), 1);
             QCOMPARE(crypt_keyslot_set_priority(cd, 1, CRYPT_SLOT_PRIORITY_PREFER), 0);
             QCOMPARE(crypt_token_json_set(cd, 0, R"({"type":"pse-test","keyslots":["1"]})"), 0);
+            // A shared slot must not become removable just because its second token is valid.
+            const QByteArray token = R"({"type":"systemd-fido2","keyslots":["1"],"fido2-credential":"AQID","fido2-salt":"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=","fido2-rp":"io.systemd.cryptsetup","fido2-up-required":true,"fido2-uv-required":false)";
+            QCOMPARE(crypt_token_json_set(cd, 1, (token + "}").constData()), 1);
+            QCOMPARE(crypt_token_json_set(cd, 2, (token + R"(,"fido2-clientPin-required":true})").constData()), 2);
+            QCOMPARE(crypt_token_json_set(cd, 3, (token + R"(,"fido2-clientPin-required":false})").constData()), 3);
             crypt_free(cd);
         }
         Luks::Credentials keys;
@@ -78,6 +83,17 @@ private Q_SLOTS:
         };
         QVERIFY(info()["tpmIds"].toStringList().isEmpty());
         QVERIFY(info()["tpmUnknown"].toStringList().isEmpty());
+        const auto methods = info();
+        QCOMPARE(methods["fidoIds"].toStringList(), type == "luks2" ? QStringList({"2","3"}) : QStringList());
+        QCOMPARE(methods["fidoPins"].toStringList(), type == "luks2" ? QStringList{"2"} : QStringList());
+        QCOMPARE(methods["fidoUnknown"].toStringList(), type == "luks2" ? QStringList{"1"} : QStringList());
+        QVERIFY(methods["fidoRemove"].toStringList().isEmpty());
+        v.offline = true;
+        QVERIFY(Luks::apply(v, dir.path(), methods["stamp"].toString(), "fido-remove", 0, 3, keys, [] { return true; }).contains("changed"));
+        QVERIFY(Luks::apply(v, dir.path(), methods["stamp"].toString(), "tpm-enroll", 0, 4, keys, [] { return true; }).contains("changed"));
+        QVERIFY(!run("fido-enroll").contains("verified"));
+        QCOMPARE(info()["stamp"], methods["stamp"]);
+        v.offline = false;
         QCOMPARE(info()["tokenSpace"].toBool(), type == "luks2");
         QVERIFY(run("tpm-enroll").contains("changed"));
         QVERIFY(run("boot-enroll").contains("changed"));

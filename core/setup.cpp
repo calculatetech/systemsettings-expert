@@ -34,9 +34,14 @@ QString identity(const QString &path)
 
 bool fileAllowed(const QString &path)
 {
-    static const QRegularExpression rootFile("^/[a-zA-Z0-9_.-]+$");
-    return rootFile.match(path).hasMatch()
-        || (path == "/pse-swap/swapfile" && !identity("/pse-swap").isEmpty());
+    static const QRegularExpression filename(R"(^/[a-zA-Z0-9_./-]+\z)");
+    if (!filename.match(path).hasMatch() || QDir::cleanPath(path) != path || !QFileInfo(path).isFile())
+        return false;
+    // Never follow an administrator's swap entry through a replaceable directory.
+    for (auto dir = QFileInfo(path).path(); dir != "/"; dir = QFileInfo(dir).path())
+        if (identity(dir).isEmpty())
+            return false;
+    return true;
 }
 
 QString gapStatus(const Evidence &e)
@@ -108,21 +113,26 @@ bool readBoot(Target &t, const Swap &area, const QByteArray &table)
 
 void probeSetup(Evidence &e)
 {
-    const QStorageInfo root("/");
-    e.rootFs = QString::fromLatin1(root.fileSystemType());
-    e.rootIdentity = identity("/") + ":" + root.device();
-    e.freeBytes = root.bytesAvailable();
+    const bool useVar = QStorageInfo("/").isReadOnly() || QFileInfo::exists("/run/ostree-booted");
+    const QString base = useVar ? "/var" : "/";
+    const QStorageInfo storage(base);
+    e.rootFs = QString::fromLatin1(storage.fileSystemType());
+    e.newBacking = QString::fromLocal8Bit(storage.device());
+    e.rootIdentity = identity(base) + ":" + storage.device();
+    e.freeBytes = storage.bytesAvailable();
     const bool btrfs = e.rootFs == "btrfs";
-    e.newPath = btrfs ? "/pse-swap/swapfile" : "/pse.swap";
-    const QFileInfo slot(btrfs ? "/pse-swap" : e.newPath);
-    if (!root.isReady() || root.isReadOnly() || identity("/").isEmpty() || (!btrfs && e.rootFs != "ext4"))
-        e.fileIssue = i18n("Requires a writable ext4 or Btrfs root filesystem.");
-    else if (slot.exists() || slot.isSymLink())
+    e.newPath = QDir(base).filePath(btrfs ? "pse-swap/swapfile" : "pse.swap");
+    const QFileInfo slot(btrfs ? QFileInfo(e.newPath).path() : e.newPath);
+    if (!storage.isReady() || storage.isReadOnly() || storage.rootPath() != base || identity(base).isEmpty()
+        || (!btrfs && e.rootFs != "ext4" && e.rootFs != "xfs")) {
+        e.newPath.clear(); // Existing files are replaceable only at a supported location.
+        e.fileIssue = i18n("A writable ext4, XFS or Btrfs filesystem is required at %1.", base);
+    } else if (slot.exists() || slot.isSymLink())
         e.fileIssue = i18n("The reserved location is already in use.");
-    else if (!QFileInfo(btrfs ? "/usr/bin/btrfs" : "/usr/sbin/mkswap").isExecutable())
+    else if (!QFileInfo(btrfs ? btrfsTool() : "/usr/sbin/mkswap").isExecutable())
         e.fileIssue = btrfs ? i18n("Install btrfs-progs.") : i18n("Install util-linux.");
     else if (btrfs)
-        e.fileIssue = btrfsIssue("/");
+        e.fileIssue = btrfsIssue(base);
     QFile fstab("/etc/fstab");
     if (fstab.open(QIODevice::ReadOnly)) {
         const auto bytes = fstab.readAll();
@@ -164,7 +174,7 @@ Setup swapSetup(const Snapshot &s)
     if (!s.activityKnown || !s.swapIssues.isEmpty() || !s.storageIssues.isEmpty() || ram <= 0)
         block = i18n("Incomplete swap or disk information. Check the inventory before making changes.");
     for (const auto &[source, reading] : {std::pair{"/etc/default/grub (.d)", &e.grub},
-                                         std::pair{"/etc/initramfs-tools/conf.d/resume", &e.initResume},
+                                         std::pair{"initramfs-tools", &e.initResume},
                                          std::pair{"/etc/kernel/cmdline", &e.kernelCmdline},
                                          std::pair{"/proc/cmdline", &e.commandLine}}) {
         if (!reading->error.isEmpty()) {
@@ -173,22 +183,27 @@ Setup swapSetup(const Snapshot &s)
         }
     }
     const auto bootText = e.commandLine.text + "\n" + e.grub.text + "\n" + e.initResume.text + "\n" + e.kernelCmdline.text;
-    auto bootLines = bootText.split('\n');
-    // /proc/cmdline is already parsed by the kernel. Only configuration files have comments.
-    const auto live = bootLines.takeFirst();
-    bootLines.removeIf([](const QString &line) { return line.trimmed().startsWith('#'); });
-    bootLines.prepend(live);
-    const bool resume = e.sleepGrub.contains("resume=UUID=") || e.resume.text != "0:0" || !e.commandLine.error.isEmpty() || !e.grub.error.isEmpty()
+    QString grubIssue;
+    const auto managed = e.sleepGrub == Sleep::bootConfig({}, {}, 0) ? e.sleepGrub : QString();
+    const auto args = Sleep::startupArguments(e.commandLine.text)
+        + Sleep::startupOverrides(e.grub.text, e.kernelCmdline.text, grubIssue, managed);
+    const bool resume = e.sleepGrub.contains("resume=UUID=") || e.resume.text != "0:0" || !e.resume.error.isEmpty()
+        || !e.commandLine.error.isEmpty() || !e.grub.error.isEmpty() || !grubIssue.isEmpty()
         || !e.initResume.error.isEmpty() || !e.kernelCmdline.error.isEmpty()
-        || bootLines.join('\n').contains(QRegularExpression(R"(\b(?:resume|RESUME)\s*=\s*(?!none\b))"));
+        || std::ranges::any_of(args, [](const QString &arg) { return arg.startsWith("resume=") && arg != "resume=none"; })
+        || e.initResume.text.contains(QRegularExpression(R"((?:^|\n)(?![ \t]*#)[^\n]*\bRESUME\s*=\s*(?!none\b))"));
     QByteArray context = result.fstab + '\0' + e.rootIdentity.toUtf8() + '\0' + bootText.toUtf8()
         + '\0' + e.resume.text.toUtf8() + '\0' + e.offset.text.toUtf8() + '\0' + QByteArray::number(e.compression);
     for (const auto &unit : e.units)
         context += '\0' + unit.path.toUtf8() + '\0' + unit.contents.text.toUtf8();
+    context += '\0' + e.wantedUnits.join('\n').toUtf8();
     bool zram = false, configuredZram = e.zramManaged;
-    int active = 0;
+    int active = 0, disks = 0;
     for (const auto &a : s.swaps) {
         configuredZram |= a.zram && !a.configuration.isEmpty();
+        // Count each disk area once, even if its physical offset requires administrator access.
+        if (a.activeOrStartupDisk())
+            ++disks;
         if (a.active) {
             zram |= a.zram;
             ++active;
@@ -197,20 +212,26 @@ Setup swapSetup(const Snapshot &s)
     }
     QVariantList choices, methods;
     auto sleep = Sleep::settings(s);
-    if (!sleep["uuid"].toString().isEmpty()) {
+    const bool automatic = sleep.value("automatic").toBool();
+    // Failure to confirm the session's permission does not disable the system policy.
+    const bool protectAuto = sleep.value("unknown").toBool()
+        ? e.automaticResume || (e.resume.text == "0:0" && !e.sleepPolicy.isNull())
+        : sleep.take("protectAuto").toBool();
+    if (!automatic && !sleep["uuid"].toString().isEmpty()) {
         const auto *device = s.resolve("UUID=" + sleep["uuid"].toString());
         if (!device || device->number != e.resume.text || sleep["offset"].toString() != e.offset.text
             || !e.resume.error.isEmpty() || !e.offset.error.isEmpty())
             sleep["pending"] = true;
     }
     context += '\0' + e.systemSleep.text.toUtf8() + '\0' + e.sleepPolicy.toUtf8() + '\0' + e.sleepInit.toUtf8() + '\0' + QByteArray::number(gib);
+    context += char(automatic);
     sleep["stamp"] = QString::fromLatin1(QCryptographicHash::hash(context, QCryptographicHash::Sha256).toHex());
     auto add = [&](Target t, const QString &id, const QString &label) {
         const auto binding = QByteArray::number(t.line) + ':' + QByteArray::number(t.boot) + ':'
             + QByteArray::number(t.bootPriority) + ':' + QByteArray::number(configuredZram);
         const auto material = context + '\0' + t.path.toUtf8() + '\0' + id.toUtf8() + '\0' + binding + '\0' + t.uuid.toUtf8();
         t.stamp = QString::fromLatin1(QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex());
-        t.protectedResume = resume && !t.create;
+        t.protectedResume = (resume && !t.create) || (protectAuto && disks > 0);
         const QVariantMap choice{{"label", label}, {"path", t.path}, {"stamp", t.stamp}, {"create", t.create}, {"file", t.number.isEmpty()},
                                  {"invalidPriority", t.invalidPriority}, {"size", t.size}, {"repairable", t.repairable}, {"eligible", t.eligible}, {"uuid", t.uuid},
                                  {"active", t.active}, {"boot", t.boot}, {"configured", t.line >= 0}, {"priority", t.priority},
@@ -223,6 +244,14 @@ Setup swapSetup(const Snapshot &s)
     };
     int partitions = 0, volumes = 0, files = 0;
     QStringList excluded;
+    const auto *backing = e.newBacking.isEmpty() ? nullptr : s.resolve(e.newBacking);
+    const auto persistentDisk = [&](const Swap &a) {
+        return a.device && !a.device->uuid.isEmpty() && s.resolve("UUID=" + a.device->uuid) == a.device
+            && QRegularExpression("^[a-zA-Z0-9-]+$").match(a.device->uuid).hasMatch() && !s.volatileSwap(a);
+    };
+    const auto earlyUnlock = [](const Device &d) {
+        return !d.encrypted || (d.allKeysPersistent && d.mounts.contains("/"));
+    };
     auto areas = s.swaps;
     for (const auto &d : s.devices) {
         if (d.fs == "swap" && (d.type == "part" || d.type == "lvm") && !areas.contains(d.path)) {
@@ -262,17 +291,17 @@ Setup swapSetup(const Snapshot &s)
             excluded << a.path;
             continue;
         }
-        const bool disk = a.device && !a.device->uuid.isEmpty() && s.resolve("UUID=" + a.device->uuid) == a.device
-            && QRegularExpression("^[a-zA-Z0-9-]+$").match(a.device->uuid).hasMatch()
-            && !s.volatileSwap(a) && (!a.device->encrypted || (a.device->allKeysPersistent && a.device->mounts.contains("/")));
-        if (disk)
+        const bool disk = persistentDisk(a);
+        const bool resumable = disk && earlyUnlock(*a.device);
+        if (resumable)
             t.uuid = a.device->uuid;
-        const bool supportedFile = a.filesystem == "ext4" || a.filesystem == "btrfs";
-        t.eligible = !t.invalidPriority && disk && a.active && t.boot && a.size >= ram && (!a.file || supportedFile);
-        if (!t.invalidPriority && a.file && supportedFile && a.active && a.path == e.newPath && a.filesystem == e.rootFs && disk
+        const bool supportedFile = a.filesystem == "ext4" || a.filesystem == "xfs" || a.filesystem == "btrfs";
+        t.eligible = !t.invalidPriority && resumable && a.active && t.boot && a.size >= ram && (!a.file || supportedFile);
+        if (!t.invalidPriority && a.file && supportedFile && a.active && a.path == e.newPath && a.filesystem == e.rootFs
+            && disk && a.device == backing
             && a.size > 0 && a.size < (65536LL << 30) && QFileInfo(a.path).size() == ((a.size / GiB + 1) * GiB)) {
             t.size = int(a.size / GiB + 1);
-            t.repairable = !sleep["policyOnly"].toBool() && t.boot && sleep["enabled"].toBool() && sleep["path"] == t.path && sleep["uuid"] == t.uuid
+            t.repairable = resumable && !sleep["policyOnly"].toBool() && t.boot && sleep["enabled"].toBool() && sleep["path"] == t.path && sleep["uuid"] == t.uuid
                 && (!sleep["minutes"].toInt() || sleep["suspend"].toBool())
                 && sleep["supported"].toBool() && sleep["modeAvailable"].toBool() && sleep["error"].toString().isEmpty();
         }
@@ -280,8 +309,8 @@ Setup swapSetup(const Snapshot &s)
         add(t, id, a.path + (t.active ? i18n(" (active)") : i18n(" (inactive)")));
     }
     QString fileIssue = e.fileIssue;
-    if (fileIssue.isEmpty() && s.loopBacked(nullptr, "/"))
-        fileIssue = i18n("The root filesystem is on a disk image.");
+    if (fileIssue.isEmpty() && (s.loopBacked(backing, e.newBacking) || (!backing && s.loopBacked(nullptr, e.newPath))))
+        fileIssue = i18n("The swap location is on a disk image.");
     if (areas.contains(e.newPath))
         fileIssue = i18n("The reserved location already has a configuration.");
     if (fileIssue.isEmpty() && result.limit < 1)
@@ -290,6 +319,10 @@ Setup swapSetup(const Snapshot &s)
         Target t;
         t.path = t.spec = e.newPath;
         t.create = true;
+        Swap proposed;
+        proposed.device = backing;
+        if (persistentDisk(proposed) && earlyUnlock(*backing))
+            t.uuid = backing->uuid;
         add(t, e.rootIdentity, i18n("New swap file on %1", e.rootFs));
         method(i18n("New swap file"), i18n("Up to %1 GiB on %2 after keeping at least 2 GiB or 10% of free space.", result.limit, e.rootFs));
     } else
@@ -316,7 +349,7 @@ Setup swapSetup(const Snapshot &s)
         }
     }
     result.view = {{"hibernation", sleep}, {"choices", choices}, {"methods", methods}, {"selected", selected}, {"active", active},
-                   {"zram", zram || configuredZram}, {"compression", e.compression}, {"block", block}, {"limit", result.limit},
+                   {"zram", zram || configuredZram}, {"compression", e.compression}, {"block", block}, {"limit", result.limit}, {"protectAuto", protectAuto ? disks : 0},
                    {"ram", gib}, {"normal", qBound(2LL, (gib + 3) / 4, 8LL)}, {"sleep", gib + 1}};
     return result;
 }
