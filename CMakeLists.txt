@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(plasma-system-extensions VERSION 0.7.0 LANGUAGES CXX)
+project(plasma-system-extensions VERSION 0.8.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -37,9 +37,10 @@ if(BUILD_TESTING)
 endif()
 ki18n_install(po)
 
-add_executable(pse-swap helper/main.cpp helper/startup.cpp)
+find_package(LibArchive REQUIRED)
+add_executable(pse-swap helper/main.cpp helper/startup.cpp helper/bootunlock.cpp)
 target_compile_definitions(pse-swap PRIVATE TRANSLATION_DOMAIN="plasma-system-extensions")
-target_link_libraries(pse-swap PRIVATE psecredentials psecore Qt6::DBus KF6::I18n)
+target_link_libraries(pse-swap PRIVATE LibArchive::LibArchive psecredentials psecore Qt6::DBus KF6::I18n)
 install(TARGETS pse-swap DESTINATION ${KDE_INSTALL_LIBEXECDIR})
 configure_file(helper/org.kde.PlasmaSwap.service.in org.kde.PlasmaSwap.service @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/org.kde.PlasmaSwap.service DESTINATION ${KDE_INSTALL_DBUSSYSTEMSERVICEDIR})

@@ -156,7 +156,8 @@ KCM.SimpleKCM {
                     delegate: Controls.Button {
                         required property var modelData
                         icon.name: "dialog-password"
-                        text: i18nd("plasma-system-extensions", "TPM unlock for %1…", modelData.title)
+                        text: modelData.systemDrive ? i18nd("plasma-system-extensions", "TPM unlock for system drive %1…", modelData.title)
+                                                    : i18nd("plasma-system-extensions", "TPM unlock for %1…", modelData.title)
                         enabled: !kcm.busy
                         onClicked: kcm.manage(modelData.title, modelData.luks.number, modelData.luks.uuid, true)
                     }

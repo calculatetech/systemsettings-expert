@@ -419,7 +419,7 @@ Luks::Volume volumeFor(const QString &number, const QString &uuid, Luks::Startup
     startup.plan(s, *d, volume);
     QDataStream stamp(&volume.dependencies, QIODevice::Append);
     // A new key is checked byte for byte during enrollment. Existing keys must match inspection.
-    stamp << startup.action << volume.offline << (creatingKey ? QByteArray() : startup.keyIdentity);
+    stamp << volume.root << volume.bootIssue << startup.action << volume.offline << (creatingKey ? QByteArray() : startup.keyIdentity);
     return volume;
 }
 }
@@ -473,7 +473,7 @@ public Q_SLOTS:
     {
         idle.start();
         if (!QStringList{"verify", "add", "change", "remove", "backup", "restore", "start", "stop",
-                         "tpm-enroll", "tpm-pin", "tpm-remove", "tpm-unlock", "unlock"}.contains(action))
+                         "boot-pin", "boot-enroll", "boot-remove", "tpm-enroll", "tpm-pin", "tpm-remove", "tpm-unlock", "unlock"}.contains(action))
             return i18n("Unknown passphrase action.");
         if (!allowed("luks." + action))
             return {};

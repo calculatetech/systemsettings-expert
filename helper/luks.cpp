@@ -439,7 +439,7 @@ QVariantMap Luks::inspect(const Volume &v, const QString &directory)
         if (it->dedicated)
             removable << id;
     }
-    return {{"tpmIds", ids}, {"tpmPins", pins}, {"tpmRemove", removable}, {"tpmUnknown", header.unknownTokens},
+    return {{"root", v.root}, {"bootIssue", v.bootIssue}, {"tpmIds", ids}, {"tpmPins", pins}, {"tpmRemove", removable}, {"tpmUnknown", header.unknownTokens},
             {"tpmReady", providerReady()}, {"tpmTool", !access("/usr/bin/systemd-cryptenroll", X_OK)},
             {"tokenSpace", header.tokenSpace}, {"backups", archives(directory, v.uuid)}, {"offline", v.offline}, {"notice", notice}, {"stamp", stamp}, {"version", header.type}, {"available", header.free}, {"usable", header.usable},
             {"bootKnown", v.boot.has_value()}, {"boot", v.boot.value_or(false)}, {"recovery", header.recovery},
@@ -458,19 +458,23 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
     QTemporaryDir work(directory + "/pse-luks-XXXXXX");
     if (!work.isValid() || !old.load(v) || stamp.isEmpty() || old.backup(v, work.filePath("header")) != stamp)
         return stale();
-    const bool setup = action == "tpm-enroll" || action == "tpm-pin";
-    const bool forget = action == "tpm-remove";
+    const bool startup = action == "boot-enroll" || action == "boot-pin" || action == "boot-remove";
+    const bool setup = action == "tpm-enroll" || action == "tpm-pin" || action == "boot-enroll" || action == "boot-pin";
+    const bool forget = action == "tpm-remove" || action == "boot-remove";
     const bool token = action == "tpm-unlock";
     const bool open = token || action == "unlock";
     const bool tpmAction = setup || forget || open;
     if (tpmAction) {
-        if (!v.offline || v.boot != false || v.pinned || old.type != CRYPT_LUKS2
+        if (startup != v.root || (startup ? v.offline || !v.bootIssue.isEmpty() : !v.offline)
+            || v.boot != false || v.pinned || old.type != CRYPT_LUKS2
             || *keys.recovery || (!token && (!*keys.current || !old.usable.contains(QString::number(slot))))
             || ((forget || token) ? !old.tpm.contains(recovery) : recovery != -1)
             || (token && (slot != -1 || bool(*keys.current) != old.tpm[recovery].pin))
             || (forget && !old.tpm[recovery].dedicated)
-            || (action == "tpm-pin") != bool(*keys.replacement))
+            || (action == "tpm-pin" || action == "boot-pin") != bool(*keys.replacement))
             return stale();
+        if (startup && !grubInput(keys.current))
+            return i18n("Use a recovery passphrase of up to 254 printable ASCII characters for startup.");
         if ((setup || token) && !providerReady())
             return i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase.");
         if (setup && (!old.tpm.isEmpty() || !old.unknownTokens.isEmpty() || old.free.isEmpty()
@@ -589,6 +593,8 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
         }
         success = true;
         auto message = setup ? i18n("TPM unlock and recovery passphrase verified.") : i18n("TPM unlock removed. Recovery passphrase verified.");
+        if (startup)
+            message += "\n" + i18n("Restart to test startup. Keep your recovery passphrase handy.");
         if (!work.remove())
             message += "\n" + i18n("The change succeeded. Ask an administrator to secure the old header in %1.", work.path());
         return message;

@@ -178,6 +178,7 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
     const auto unknown = info["tpmUnknown"].toStringList();
     const auto removable = info["tpmRemove"].toStringList();
     const auto usable = info["usable"].toStringList();
+    const bool root = info["root"].toBool();
     const bool ready = info["tpmReady"].toBool();
     const bool empty = ids.isEmpty() && unknown.isEmpty();
     QComboBox action, slot, token;
@@ -193,12 +194,14 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
         note(i18n("Unknown TPM settings for tokens %1.", unknown.join(", ")));
     if (info["version"] != "LUKS2")
         note(i18n("TPM unlock requires LUKS2."));
-    else if (!info["offline"].toBool() || !info.contains("tpmIds"))
+    else if (root && !info["bootIssue"].toString().isEmpty())
+        note(info["bootIssue"].toString());
+    else if ((!root && !info["offline"].toBool()) || !info.contains("tpmIds"))
         note(i18n("Choose a data drive without startup dependencies. Unmount and lock it first, then refresh."));
     else {
         if (!ready || (empty && !info["tpmTool"].toBool()))
             note(i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase."));
-        if (ready && !ids.isEmpty())
+        if (!root && ready && !ids.isEmpty())
             action.addItem(i18n("Unlock with TPM"), "tpm-unlock");
         if (usable.isEmpty())
             note(i18n("No ordinary passphrase slots are available."));
@@ -211,7 +214,8 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
                     action.addItem(i18n("Set up TPM without PIN"), "tpm-enroll");
                 }
             }
-            action.addItem(i18n("Unlock with passphrase"), "unlock");
+            if (!root)
+                action.addItem(i18n("Unlock with passphrase"), "unlock");
             if (!removable.isEmpty())
                 action.addItem(i18n("Remove TPM method"), "tpm-remove");
         }
@@ -276,6 +280,10 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
         if (action.currentData() == "tpm-remove" && QMessageBox::warning(&dialog, dialog.windowTitle(),
             i18n("Remove %1 from %2 now?", token.currentText(), uuid), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
             return;
+        if (root && action.currentData() != "tpm-remove" && QMessageBox::warning(&dialog, dialog.windowTitle(),
+            i18n("%1 for the system drive %2? Keep a passphrase you can type at startup. PCR 7 alone does not protect against changes to the startup image.", action.currentText(), uuid),
+            QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
+            return;
         packet = sendKeys(keys);
         if (packet.isValid())
             dialog.accept();
@@ -288,7 +296,7 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
     for (auto *field : {&pass, &pin, &confirm})
         field->clear();
     const auto op = action.currentData().toString();
-    const auto result = request<QString>("Credential", {number, uuid, info["stamp"], op,
+    const auto result = request<QString>("Credential", {number, uuid, info["stamp"], root ? "boot-" + op.mid(4) : op,
         op == "tpm-unlock" ? -1 : slot.currentText().toInt(),
         op == "tpm-unlock" || op == "tpm-remove" ? token.currentData().toInt() : -1, QVariant::fromValue(packet)});
     if (!result.isEmpty())

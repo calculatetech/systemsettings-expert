@@ -152,6 +152,15 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.kde.plasmaswap.luks.boot-enroll">
+    <description>Allow the user to set up TPM unlock without a PIN for the system drive</description>
+    <message>Authentication is required to set up TPM unlock without a PIN for the system drive</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
   <action id="org.kde.plasmaswap.luks.tpm-pin">
     <description>Allow the user to set up TPM unlock with a PIN</description>
     <message>Authentication is required to set up TPM unlock with a PIN</message>
@@ -161,9 +170,27 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.kde.plasmaswap.luks.boot-pin">
+    <description>Allow the user to set up TPM unlock with a PIN for the system drive</description>
+    <message>Authentication is required to set up TPM unlock with a PIN for the system drive</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
   <action id="org.kde.plasmaswap.luks.tpm-remove">
     <description>Allow the user to remove a TPM unlock method</description>
     <message>Authentication is required to remove a TPM unlock method</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.boot-remove">
+    <description>Allow the user to remove a TPM unlock method for the system drive</description>
+    <message>Authentication is required to remove a TPM unlock method for the system drive</message>
     <defaults>
       <allow_any>no</allow_any>
       <allow_inactive>no</allow_inactive>

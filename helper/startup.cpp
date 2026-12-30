@@ -177,6 +177,9 @@ std::optional<QMap<QString, QString>> bootAssignments(const QString &text)
 void Luks::Startup::plan(const Snapshot &s, const Device &disk, Volume &v)
 {
     const auto &e = s.evidence;
+    v.root = s.suppliesRoot(disk);
+    if (v.root)
+        v.bootIssue = i18n("Startup unlock needs a direct LUKS2 system drive, a separate boot partition and no fixed key slot.");
     if (v.boot != false || v.pinned || s.loopBacked(&disk) || !disk.mounts.isEmpty()
         || (disk.type != "disk" && disk.type != "part") || !e.fstab.error.isEmpty()
         || !QRegularExpression("^[a-f0-9-]{36}$").match(disk.uuid).hasMatch())
@@ -197,6 +200,11 @@ void Luks::Startup::plan(const Snapshot &s, const Device &disk, Volume &v)
                 return;
             child = &d;
         }
+    }
+    if (v.root) {
+        if (root && root == child && root->mounts == QStringList{"/"})
+            v.bootIssue = checkBoot(s, *root, v);
+        return;
     }
     if (!root || root == child || root == &disk)
         return;

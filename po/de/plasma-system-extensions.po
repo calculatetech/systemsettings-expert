@@ -1458,3 +1458,39 @@ msgstr "Das Laufwerk wird beim Entsperren nicht eingehängt."
 
 msgid "Use 4 to 64 digits for your PIN."
 msgstr "Verwenden Sie 4 bis 64 Ziffern für Ihre PIN."
+
+msgid "Cannot confirm TPM unlock and passphrase fallback in this startup image. Check the dracut modules and embedded crypttab."
+msgstr "Die TPM-Entsperrung und die Passphrase als Ersatz konnten im Startabbild nicht bestätigt werden. Prüfen Sie die dracut-Module und die eingebettete crypttab."
+
+msgid "This page cannot configure startup unlock with initramfs-tools. Keep using your current unlock method."
+msgstr "Diese Seite kann die Entsperrung beim Start mit initramfs-tools nicht einrichten. Nutzen Sie Ihre bisherige Methode."
+
+msgid "Startup unlock needs a system without a hibernation resume device."
+msgstr "Die Entsperrung beim Start erfordert ein System ohne Gerät zur Wiederaufnahme aus dem Ruhezustand."
+
+msgid "Startup unlock needs systemd-boot with its EFI partition mounted at /boot."
+msgstr "Die Entsperrung beim Start erfordert systemd-boot mit der unter /boot eingehängten EFI-Partition."
+
+msgid "Check /etc/crypttab. Startup unlock needs a single system drive entry with tpm2-device=auto and passphrase fallback."
+msgstr "Prüfen Sie /etc/crypttab. Die Entsperrung beim Start erfordert einen einzelnen Eintrag für das Systemlaufwerk mit tpm2-device=auto und der Möglichkeit zur Passworteingabe."
+
+msgid "Check bootctl list. The running and default entries must use the same kernel, system drive and single startup image."
+msgstr "Prüfen Sie bootctl list. Der laufende und der voreingestellte Eintrag müssen denselben Kernel, dasselbe Systemlaufwerk und ein einziges gemeinsames Startabbild verwenden."
+
+msgid "Cannot read the boot entry, kernel or startup image on the EFI partition."
+msgstr "Starteintrag, Kernel oder Startabbild auf der EFI-Partition können nicht gelesen werden."
+
+msgid "Use a recovery passphrase of up to 254 printable ASCII characters for startup."
+msgstr "Verwenden Sie für den Start eine Wiederherstellungs-Passphrase aus bis zu 254 druckbaren ASCII-Zeichen."
+
+msgid "Restart to test startup. Keep your recovery passphrase handy."
+msgstr "Starten Sie den Rechner zum Testen neu. Halten Sie Ihre Wiederherstellungs-Passphrase bereit."
+
+msgid "Startup unlock needs a direct LUKS2 system drive, a separate boot partition and no fixed key slot."
+msgstr "Die Entsperrung beim Start erfordert ein direktes LUKS2-Systemlaufwerk, eine separate Startpartition und keinen festgelegten Schlüsselplatz."
+
+msgid "%1 for the system drive %2? Keep a passphrase you can type at startup. PCR 7 alone does not protect against changes to the startup image."
+msgstr "%1 für das Systemlaufwerk %2? Bewahren Sie eine Passphrase auf, die Sie beim Start eingeben können. PCR 7 allein schützt nicht vor Änderungen am Startabbild."
+
+msgid "TPM unlock for system drive %1…"
+msgstr "TPM-Entsperrung für Systemlaufwerk %1…"

@@ -1976,6 +1976,16 @@ private Q_SLOTS:
         const auto expanded = labels(disk->mainUi());
         QVERIFY(expanded.contains("Identifier") && !expanded.contains("Manage encryption…"));
         QVERIFY(expanded.contains("Cannot identify a unique device. Check the UUID and refresh."));
+        e.blocks.text = R"({"blockdevices":[
+            {"name":"/dev/vda","type":"disk","maj:min":"8:0","fstype":"crypto_LUKS","uuid":"root-id",
+             "children":[{"name":"/dev/mapper/root","type":"crypt","maj:min":"253:1","fstype":"ext4","mountpoints":["/"]}]},
+            {"name":"/dev/vdb","type":"disk","maj:min":"8:1","fstype":"vfat","mountpoints":["/boot"]}]})";
+        refresh(false);
+        QVERIFY(volumes.contains("TPM unlock…"));
+        QCOMPARE(hardware.count("TPM unlock for system drive /dev/vda…"), 1);
+        e.blocks.text.replace("/dev/vda", "/dev/loop0").replace("8:0", "7:0");
+        refresh(false);
+        QVERIFY(!hardware.contains("Drive unlock") && !volumes.contains("TPM unlock…"));
     }
 
     void tpmEvidence()

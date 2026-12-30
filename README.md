@@ -7,9 +7,9 @@
 - **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
 - **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
 - **Disk Encryption** shows where each encrypted drive is mounted. Make a recovery key, back up the LUKS header or set a data drive to unlock when Linux starts.
-- **Trusted Platform Module** lets your computer unlock a data drive with its security chip. Add a PIN if you want a second check.
+- **Trusted Platform Module** can unlock your system drive at startup or open a data drive. Keep the default PIN for a second check.
 
-**0.7 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
+**0.8 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
 
@@ -40,6 +40,16 @@ On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a priva
 Open **Security & Privacy → Trusted Platform Module**. If access is restricted, choose **Check as Administrator…**. A response confirms that the chip answered a read-only request. It cannot tell you whether the computer started with trusted software.
 
 **Show details** reveals the manufacturer ID, firmware version, Linux driver and measurement banks. **Show registers** reveals the individual measurements.
+
+## Unlock your system drive at startup
+
+Open **Trusted Platform Module → Drive unlock** and select your system drive. You can also choose **TPM unlock…** beside the drive mounted at `/` in Disk Encryption. Both pages show methods you set up elsewhere.
+
+If your startup image supports unlock, enter an existing passphrase and choose a PIN. The service tests both methods. Restart with your passphrase handy. If the chip cannot release the key, enter that passphrase at the startup prompt.
+
+**Choosing no PIN lets the computer release the key on its own.** The TPM checks Secure Boot policy through PCR 7. That check alone cannot detect a replaced startup image. Only try this on a disposable machine.
+
+The first supported setup uses a LUKS2 system drive, systemd-boot and dracut on Debian 13 amd64. Other systems show what prevents setup. Inspecting the drive leaves your boot files and firmware settings alone. [Check the requirements and test recovery](docs/testing.md#system-drive-unlock).
 
 ## Unlock a data drive with the TPM
 
@@ -82,7 +92,7 @@ Unlock the secondary ext4 drive first. Choose **Enable automatic mounting** and 
 
 Press **F5** to refresh or **Page Up** and **Page Down** to scroll. The pages are available in English and German.
 
-## Try 0.7 without installing it
+## Try 0.8 without installing it
 
 On a Debian 13 Plasma desktop, run these commands from the repository root. Only the dependencies need administrator access.
 
@@ -98,6 +108,7 @@ ctest --test-dir build -R inventory --output-on-failure
 Open the first page as your regular desktop user. Close it before opening the next one.
 
 ```sh
+export QML_DISABLE_DISK_CACHE=1
 export QT_PLUGIN_PATH="$PWD/build/bin${QT_PLUGIN_PATH:+:$QT_PLUGIN_PATH}"
 export LD_LIBRARY_PATH="$PWD/build/bin${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 kcmshell6 kcm_virtualmemory

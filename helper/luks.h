@@ -15,6 +15,8 @@ struct Volume {
     bool pinned = false;
     std::optional<bool> boot = false;
     bool offline = false;
+    bool root = false;
+    QString bootIssue;
     bool operator==(const Volume &) const = default;
 };
 QVariantMap inspect(const Volume &volume, const QString &directory);

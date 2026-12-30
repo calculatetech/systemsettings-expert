@@ -1,3 +1,9 @@
+plasma-system-extensions (0.8.0) UNRELEASED; urgency=medium
+
+  * Check the startup image before setting up TPM unlock for a system drive.
+
+ -- Plasma System Extensions contributors <maintainers@example.invalid>  Wed, 30 Dec 2026 10:40:00 -0500
+
 plasma-system-extensions (0.7.0) UNRELEASED; urgency=medium
 
   * Unlock secondary LUKS2 drives with a TPM, optional PIN or passphrase.

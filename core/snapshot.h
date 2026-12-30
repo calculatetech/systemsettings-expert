@@ -42,6 +42,7 @@ struct Snapshot {
     bool activityKnown = false;
 
     const Device *resolve(const QString &spec) const;
+    bool suppliesRoot(const Device &device) const;
     std::optional<bool> suppliesBoot(const Device &) const;
     bool fixedSlot(const Device &) const;
     bool loopBacked(const Device *device, const QString &path = {}) const;

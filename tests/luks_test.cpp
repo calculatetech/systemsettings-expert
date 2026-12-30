@@ -80,6 +80,15 @@ private Q_SLOTS:
         QVERIFY(info()["tpmUnknown"].toStringList().isEmpty());
         QCOMPARE(info()["tokenSpace"].toBool(), type == "luks2");
         QVERIFY(run("tpm-enroll").contains("changed"));
+        QVERIFY(run("boot-enroll").contains("changed"));
+        v.root = true;
+        v.bootIssue = "Missing startup image";
+        QCOMPARE(info()["bootIssue"].toString(), v.bootIssue);
+        QVERIFY(run("boot-enroll").contains("changed"));
+        v.offline = true;
+        QVERIFY(run("unlock").contains("changed"));
+        v.root = v.offline = false;
+        v.bootIssue.clear();
         QVERIFY(run("backup").contains("verified"));
         const auto list = info()["backups"].toStringList();
         QCOMPARE(list.size(), 1);

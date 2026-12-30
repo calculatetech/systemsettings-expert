@@ -5,6 +5,7 @@
 #include "snapshot.h"
 
 namespace Luks {
+QString checkBoot(const Snapshot &s, const Device &root, Volume &volume);
 struct Startup {
     QString summary, action, key;
     bool enroll = false;

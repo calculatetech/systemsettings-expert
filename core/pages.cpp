@@ -774,9 +774,12 @@ QVariantList volumes(const Snapshot &s)
         item.insert("details", details.rows);
         if (identified)
             item.insert("luks", QVariantMap{{"number", d.number}, {"uuid", d.uuid}});
-        if (identified && (d.type == "disk" || d.type == "part") && s.suppliesBoot(d) != true
-            && !mounts.contains("/") && !mounts.contains("/boot") && !mounts.contains("/boot/efi"))
+        const bool root = identified && s.suppliesRoot(d);
+        if (identified && (d.type == "disk" || d.type == "part")
+            && (root || (s.suppliesBoot(d) != true && !mounts.contains("/boot") && !mounts.contains("/boot/efi"))))
             item.insert("driveUnlock", true);
+        if (root)
+            item.insert("systemDrive", true);
         page << item;
     }
     if (page.isEmpty())
@@ -836,6 +839,14 @@ QVariantList tpm(const Evidence &e, bool administrator)
     }
     return page;
 }
+}
+
+bool Snapshot::suppliesRoot(const Device &device) const
+{
+    for (const auto &child : devices)
+        if (child.mounts.contains("/") && anyBacking(&child, *this, [&](const Device *parent) { return parent == &device; }))
+            return true;
+    return false;
 }
 
 bool Snapshot::loopBacked(const Device *device, const QString &path) const
