@@ -35,6 +35,12 @@ Reopen System Settings as the desktop user. Search for the terms in the [page li
 
 The local packages use a placeholder maintainer. Set a distribution contact before publishing.
 
+## Check device visibility and permissions
+
+1. Compare Disk Encryption with `lsblk -f`. Check a LUKS partition and its open mapping. Ordinary partitions and loop images should be absent. A loop device lets Linux use a file as a disk. Virtual Memory summarizes any swap on these devices under **Other swap**. Check its current priority and startup settings.
+2. Use an account that cannot read a swap file. Check the reason beside its physical offset. Choose **Check as Administrator…** and cancel. The previous results should remain. Authorize a second check. Confirm the administrator notice appears on all four pages and compare the offset with the privileged reading. The service uses the system language.
+3. Choose **Refresh** on another page. Check that your original access limits return. Compare the files and active swap before and after the check.
+
 ## Test the swap controls
 
 1. In a disposable guest, record `swapon --show --bytes`, `cat /sys/module/zswap/parameters/enabled` if present, and the swap lines in `/etc/fstab`. Keep any backup of that file private.
@@ -211,7 +217,7 @@ Virtual Memory checks explicit `swap.target.wants` and `swap.target.requires` li
 
 The pages match configured file aliases to the active path when both resolve to the same file. They assume the active file and mounts stay unchanged during discovery. Refresh after moving files or changing mounts. For encrypted swap, the [crypttab options](https://manpages.debian.org/trixie/cryptsetup/crypttab.5.en.html) `swap` and `tmp` can request reformatting. The pages block resume on matching mappings. They cannot determine which boot stage will process the option.
 
-Hibernation compares the running command line, kernel resume values, initramfs-tools' `conf.d/resume` and literal arguments in GRUB defaults and `/etc/kernel/cmdline`. It never evaluates shell expressions. If a command can affect a later assignment, the page can mark the setting as unverified. These files cannot establish which generated entry, firmware variable or unified kernel image will control the next boot.
+Hibernation compares the running command line, kernel resume values, initramfs-tools' `conf.d/resume` and literal arguments in GRUB defaults and `/etc/kernel/cmdline`. It never evaluates shell expressions. If a command can affect a later assignment, the page can show **Unknown** for that setting. These files cannot establish which generated entry, firmware variable or unified kernel image will control the next boot.
 
 An unmatched apostrophe can make a resume argument look like part of a credential. Hibernation still compares the argument, but it can hide the value unless the inventory confirms it.
 

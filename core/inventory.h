@@ -17,8 +17,10 @@ class Inventory : public QObject
 
 public:
     static Inventory &instance(const Probe *source = nullptr);
-    void refresh();
-    bool busy() const { return pending.isRunning(); }
+    void refresh(bool administrator = false);
+    bool privileged = false;
+    QString accessError;
+    bool busy() const { return refreshing; }
     Pages pages;
     QVariantMap setup;
 
@@ -28,5 +30,12 @@ Q_SIGNALS:
 private:
     explicit Inventory(const Probe &probe);
     const Probe &probe;
-    QFutureWatcher<std::pair<Pages, QVariantMap>> pending;
+    struct Result {
+        Pages pages;
+        QVariantMap setup;
+        bool privileged = false;
+        QString error;
+    };
+    bool refreshing = false;
+    QFutureWatcher<Result> pending;
 };

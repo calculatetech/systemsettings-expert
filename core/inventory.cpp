@@ -3,6 +3,9 @@
 
 #include "snapshot.h"
 #include <KLocalizedString>
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
 #include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -323,7 +326,7 @@ void configuredSwap(Snapshot &s)
             if (!failure.isEmpty()) {
                 auto &area = s.area(spec);
                 area.mapError = failure;
-                s.swapIssues << spec + " — " + failure;
+                s.swapIssues << (s.loopBacked(area.device, spec) ? i18n("Other swap") : spec) + " — " + failure;
                 return area;
             }
         }
@@ -406,6 +409,8 @@ void configuredSwap(Snapshot &s)
             continue;
         }
         auto &a = configuredArea(path);
+        if (s.loopBacked(a.device, a.path))
+            owner = i18n("systemd swap unit");
         if (unit.path.startsWith("/run/systemd/generator/"))
             owner += i18n(" (generated)");
         else if (unit.path.startsWith("/run/"))
@@ -651,19 +656,43 @@ Inventory::Inventory(const Probe &source)
     // Initialize the KDE translation catalog on the application thread.
     KLocalizedString::languages();
     connect(&pending, &QFutureWatcherBase::finished, this, [this] {
-        std::tie(pages, setup) = pending.result();
+        refreshing = false;
+        const auto result = pending.result();
+        accessError = result.error;
+        if (accessError.isEmpty()) {
+            pages = result.pages;
+            setup = result.setup;
+            privileged = result.privileged;
+        }
         Q_EMIT changed();
     });
 }
 
-void Inventory::refresh()
+void Inventory::refresh(bool administrator)
 {
     if (busy())
         return;
-    pending.setFuture(QtConcurrent::run([this] {
-        Snapshot snapshot;
-        scan(snapshot, probe);
-        return std::pair{makePages(snapshot), swapSetup(snapshot).view};
+    refreshing = true;
+    pending.setFuture(QtConcurrent::run([this, administrator]() -> Result {
+        if (!administrator) {
+            Snapshot snapshot;
+            scan(snapshot, probe);
+            return {makePages(snapshot), swapSetup(snapshot).view};
+        }
+        const auto request = QDBusMessage::createMethodCall("org.kde.PlasmaSwap", "/Swap", "org.kde.PlasmaSwap", "InspectSystem");
+        const QDBusReply<QByteArray> reply = QDBusConnection::systemBus().call(request, QDBus::Block, 120000);
+        if (reply.error().type() == QDBusError::AccessDenied)
+            return {.error = i18n("Authorization denied. The previous results are still shown.")};
+        const auto view = QJsonDocument::fromJson(reply.value()).object();
+        Result result;
+        for (const auto page : {"virtualmemory", "hibernation", "diskencryption", "tpm"}) {
+            if (!view[page].isArray() || !view["setup"].isObject())
+                return {.error = i18n("Cannot check as administrator. Make sure plasma-system-extensions-service is installed and up to date.")};
+            result.pages[page] = view[page].toArray().toVariantList();
+        }
+        result.setup = view["setup"].toObject().toVariantMap();
+        result.privileged = true;
+        return result;
     }));
     Q_EMIT changed();
 }

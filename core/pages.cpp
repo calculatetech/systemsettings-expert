@@ -4,6 +4,8 @@
 #include "sleep.h"
 
 #include <KLocalizedString>
+#include <QDir>
+#include <QFileInfo>
 #include <QLocale>
 #include <QRegularExpression>
 #include <QStringDecoder>
@@ -110,7 +112,7 @@ QString encryption(const Device *d, const Snapshot &s)
     if (d->ephemeral)
         return *d->ephemeral;
     if (d->encrypted && d->allKeysPersistent)
-        return i18n("LUKS mapping, persistent key configured. Early unlock is unverified.");
+        return i18n("LUKS mapping, persistent key configured. Early unlock status is unknown.");
     if (d->encrypted)
         return i18n("Encrypted mapping, key lifetime unknown");
     if (d->fs.isEmpty())
@@ -304,7 +306,7 @@ QString lastAssignment(const QString &text, const QString &key, bool &uncertain)
             uncertain = true;
             return {};
         }
-        // Preserve the whole line so compound assignments remain unverified until replaced.
+        // Preserve the whole line so compound assignments remain unknown until replaced.
         result = entry;
     }
     return result;
@@ -422,7 +424,7 @@ Section resumeStatus(Snapshot &s)
     status.add(i18n("Kernel arguments"), !e.commandLine.error.isEmpty() ? e.commandLine.error
                : arguments.isEmpty() ? i18n("No resume arguments") : shown.isEmpty() ? i18n("Hidden") : shown.join(' '));
     status.add(i18n("initramfs-tools"), !e.initResume.error.isEmpty() ? e.initResume.error
-               : dynamicResume ? i18n("Unverified")
+               : dynamicResume ? unknown()
                : configured.isEmpty() ? i18n("No explicit RESUME in conf.d/resume") : init);
     status.add(i18n("Kernel device"), reading(e.resume));
     status.add(i18n("Kernel offset (pages)"), reading(e.offset));
@@ -519,9 +521,9 @@ Section resumeStatus(Snapshot &s)
         || !e.grub.error.isEmpty() || !grubIssue.isEmpty() || !e.kernelCmdline.error.isEmpty();
     if (target.isEmpty()) {
         if (!offsets.isEmpty())
-            status.add(i18n("Unverified"), i18n("A resume offset needs a device. Check the boot arguments and initramfs settings."));
+            status.add(unknown(), i18n("A resume offset needs a device. Check the boot arguments and initramfs settings."));
         else if (missingSource)
-            status.add(i18n("Unverified"), i18n("Check device identity, configuration access and the physical mapping."));
+            status.add(unknown(), i18n("Check device identity, configuration access and the physical mapping."));
         else
             status.add(i18n("Selection"), i18n("No static target detected. Check automatic resume support in the boot environment."));
         return status;
@@ -540,15 +542,15 @@ Section resumeStatus(Snapshot &s)
         }
     }
     if (!s.activityKnown) {
-        status.add(i18n("Unverified"), i18n("Cannot compare the target with active swap. Check /proc/swaps."));
+        status.add(unknown(), i18n("Cannot compare the target with active swap. Check /proc/swaps."));
         return status;
     }
     if (candidates.isEmpty() && (hiddenTarget || std::ranges::any_of(s.swaps, [](const Swap &a) { return a.active && !a.device; }))) {
-        status.add(i18n("Unverified"), i18n("Check device identity, configuration access and the physical mapping."));
+        status.add(unknown(), i18n("Check device identity, configuration access and the physical mapping."));
         return status;
     }
     if (!device && candidates.isEmpty()) {
-        status.add(i18n("Unverified"), i18n("Cannot identify %1. Check the device identifier and block device information.", target));
+        status.add(unknown(), i18n("Cannot identify %1. Check the device identifier and block device information.", target));
         return status;
     }
     if (candidates.isEmpty()) {
@@ -566,7 +568,7 @@ Section resumeStatus(Snapshot &s)
         status.add(a.role, i18n("This swap area cannot reliably retain a readable image across a restart."));
     } else if (!a.pages || !device || (exact.isEmpty() && unknownFile)
                || missingSource || !kernelOffsetKnown || !s.storageIssues.isEmpty()) {
-        a.role = i18n("Unverified");
+        a.role = unknown();
         status.add(a.role, !a.pages && a.file && !a.mapError.isEmpty()
             ? i18n("The kernel reports the resume settings. The file location could not be checked (%1).", a.mapError)
             : i18n("Check device identity, configuration access and the physical mapping."));
@@ -590,7 +592,7 @@ Section resumeStatus(Snapshot &s)
     return status;
 }
 
-void swapPages(Pages &pages, Snapshot &s)
+void swapPages(Pages &pages, Snapshot &s, bool administrator)
 {
     auto &vm = pages["virtualmemory"];
     auto &hib = pages["hibernation"];
@@ -623,7 +625,7 @@ void swapPages(Pages &pages, Snapshot &s)
     sleep.add(i18n("Kernel sleep states"), reading(e.states));
     if (!e.states.text.isEmpty() && !e.states.text.split(' ').contains("disk"))
         sleep.add(i18n("Unsupported"), i18n("The kernel does not list disk sleep."));
-    sleep.add(i18n("logind CanHibernate"), reading(e.logind));
+    sleep.add(administrator ? i18n("logind CanHibernate (administrator)") : i18n("logind CanHibernate"), reading(e.logind));
     if (e.logind.text == "challenge")
         sleep.add({}, i18n("Hibernation requires authorization."));
     else if (e.logind.text == "no" || e.logind.text == "na")
@@ -640,8 +642,6 @@ void swapPages(Pages &pages, Snapshot &s)
     sleep.add({}, i18n("A hibernation image must fit in one swap area. Capacity alone cannot confirm that resume works."));
     hib << sleep.render();
     for (const auto &a : s.swaps) {
-        Section area{a.path, a.zram ? "memory" : "drive-harddisk"};
-        area.add(i18n("Type"), kind(a));
         // A possible block alias makes both the configured entry's activity and the active area's owner uncertain.
         const bool possibleAlias = !a.file && std::ranges::any_of(s.swaps, [&](const Swap &other) {
             if (a.active == other.active || other.file)
@@ -658,8 +658,20 @@ void swapPages(Pages &pages, Snapshot &s)
                 || (d->partLabel.isEmpty() && (id.startsWith("PARTLABEL=") || id.startsWith("/dev/disk/by-partlabel/")));
         });
         const bool uncertain = a.file ? !a.mapError.isEmpty() : possibleAlias;
+        const bool hidden = s.loopBacked(a.device, a.backing.isEmpty() ? a.path : a.backing);
+        Section area{hidden ? i18n("Other swap") : a.path, a.zram ? "memory" : "drive-harddisk"};
+        if (!hidden)
+            area.add(i18n("Type"), kind(a));
         area.add(i18n("Activity"), a.active ? i18n("Active") : s.activityKnown && !uncertain
                      ? i18n("Inactive") : unknown());
+        if (hidden) {
+            if (a.active)
+                area.add(i18n("Current priority"), a.priority);
+            if (!a.configuration.isEmpty())
+                area.add(i18n("Configuration"), a.configuration.join("\n"));
+            vm << area.render();
+            continue;
+        }
         if (a.device) {
             area.add(i18n("Device"), a.device->path);
             area.add(i18n("Identifier"), a.device->id());
@@ -709,10 +721,10 @@ QVariantList volumes(const Snapshot &s)
 {
     QVariantList page;
     issues(page, s.storageIssues);
-    if (s.devices.isEmpty() && s.storageIssues.isEmpty())
-        page << Section{i18n("No block devices detected"), "drive-harddisk"}.render();
     for (const auto &d : s.devices) {
-        Section section{d.path, d.encrypted || encryptedContainer(d) ? "drive-encrypted" : "drive-harddisk"};
+        if (s.loopBacked(&d) || !anyBacking(&d, s, [](const Device *p) { return p && (p->encrypted || encryptedContainer(*p)); }))
+            continue;
+        Section section{d.path, "drive-encrypted"};
         section.add(i18n("Type"), d.type.isEmpty() ? unknown() : d.type);
         section.add(i18n("Format"), d.fs.isEmpty() ? unknown() : d.fs);
         section.add(i18n("Capacity"), sizeText(d.bytes));
@@ -723,7 +735,7 @@ QVariantList volumes(const Snapshot &s)
         if (d.fs == "crypto_LUKS") {
             QStringList mappings;
             for (const auto &child : s.devices)
-                if (child.type == "crypt" && child.parents.contains(d.path))
+                if (child.type == "crypt" && child.parents.contains(d.path) && !s.loopBacked(&child))
                     mappings << child.path;
             section.add(i18n("Unlock"), mappings.isEmpty() ? i18n("No open mapping detected") : mappings.join(", "));
         }
@@ -736,10 +748,12 @@ QVariantList volumes(const Snapshot &s)
             item.insert("luks", QVariantMap{{"number", d.number}, {"uuid", d.uuid}});
         page << item;
     }
+    if (page.isEmpty())
+        page << Section{i18n("No encrypted volumes detected"), "drive-encrypted"}.render();
     return page;
 }
 
-QVariantList tpm(const Evidence &e)
+QVariantList tpm(const Evidence &e, bool administrator)
 {
     QVariantList page;
     if (!e.tpmError.isEmpty())
@@ -749,12 +763,39 @@ QVariantList tpm(const Evidence &e)
     for (const auto &device : e.tpms) {
         Section section{device.path, "security-high"};
         section.add(i18n("TPM major version"), reading(device.version));
-        section.add(i18n("Access"), device.access);
+        section.add(administrator ? i18n("Administrator access") : i18n("Access"), device.access);
         section.add({}, i18n("Device presence alone cannot prove boot integrity or readiness for enrollment."));
         page << section.render();
     }
     return page;
 }
+}
+
+bool Snapshot::loopBacked(const Device *device, const QString &path) const
+{
+    // Inactive and proposed swap files have no extent mapping. Use the most specific mount for display only.
+    if (!device && path.startsWith('/') && !path.startsWith("/dev/")) {
+        const QFileInfo info(path);
+        auto file = info.canonicalFilePath();
+        if (file.isEmpty()) {
+            const auto parent = info.dir().canonicalPath();
+            file = QDir::cleanPath(parent.isEmpty() ? path : parent + '/' + info.fileName());
+        }
+        qsizetype longest = 0;
+        for (const auto &candidate : devices) {
+            for (const auto &mount : candidate.mounts) {
+                if (mount.size() > longest && mount.startsWith('/')
+                    && (mount == "/" || file == mount || file.startsWith(mount + '/'))) {
+                    device = &candidate;
+                    longest = mount.size();
+                }
+            }
+        }
+    }
+    static const QRegularExpression loop("^/dev/loop[0-9]+(p[0-9]+)?$");
+    return loop.match(path).hasMatch() || anyBacking(device, *this, [](const Device *d) {
+        return d && (d->type == "loop" || d->number.startsWith("7:") || loop.match(d->kernel).hasMatch() || loop.match(d->path).hasMatch());
+    });
 }
 
 bool Snapshot::volatileSwap(const Swap &area) const
@@ -767,11 +808,11 @@ QStringList Sleep::liveArguments(const Evidence &e)
     return resumeArguments(words(e.commandLine.text, Syntax::Kernel));
 }
 
-Pages makePages(Snapshot &s)
+Pages makePages(Snapshot &s, bool administrator)
 {
     Pages pages;
-    swapPages(pages, s);
+    swapPages(pages, s, administrator);
     pages["diskencryption"] = volumes(s);
-    pages["tpm"] = tpm(s.evidence);
+    pages["tpm"] = tpm(s.evidence, administrator);
     return pages;
 }

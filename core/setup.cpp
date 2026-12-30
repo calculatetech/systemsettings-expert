@@ -130,7 +130,7 @@ void probeSetup(Evidence &e)
             e.fstabBytes = bytes;
         else
             e.fstab.error = i18n("Startup settings changed. Refresh and try again.");
-    } else
+    } else if (e.fstab.error.isEmpty())
         e.fstab.error = i18n("Cannot read startup settings.");
     QFile zswap("/sys/module/zswap/parameters/enabled");
     if (zswap.open(QIODevice::ReadOnly)) {
@@ -232,7 +232,7 @@ Setup swapSetup(const Snapshot &s)
         }
     }
     for (const auto &a : areas) {
-        if (a.zram)
+        if (a.zram || s.loopBacked(a.device, a.backing.isEmpty() ? a.path : a.backing))
             continue;
         Target t;
         t.path = t.spec = a.path;
@@ -280,6 +280,8 @@ Setup swapSetup(const Snapshot &s)
         add(t, id, a.path + (t.active ? i18n(" (active)") : i18n(" (inactive)")));
     }
     QString fileIssue = e.fileIssue;
+    if (fileIssue.isEmpty() && s.loopBacked(nullptr, "/"))
+        fileIssue = i18n("The root filesystem is on a disk image.");
     if (areas.contains(e.newPath))
         fileIssue = i18n("The reserved location already has a configuration.");
     if (fileIssue.isEmpty() && result.limit < 1)
@@ -303,7 +305,7 @@ Setup swapSetup(const Snapshot &s)
     method(i18n("Disk cache (zswap)"), e.compression < 0 ? i18n("Unavailable or inaccessible.")
         : e.compression ? i18n("Enabled. Compresses pages before writing to swap.") : i18n("Available. Recommended with disk swap."));
     if (!excluded.isEmpty())
-        method(i18n("Managed elsewhere or unverified"), excluded.join(", "));
+        method(i18n("Managed elsewhere or status unknown"), excluded.join(", "));
     int selected = 0;
     for (int i = 0; i < result.targets.size(); ++i) {
         if (result.targets[i].boot && !result.targets[selected].boot)

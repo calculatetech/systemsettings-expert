@@ -30,9 +30,13 @@ In the [ext4 test case](docs/testing.md#what-the-checks-showed), Virtual Memory 
 
 On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a private file after authorization. When you resize a managed resume file, the service calculates its new position and rebuilds the boot files. Restart before hibernating. Trusted Platform Module remains read-only. If Linux restricts access to a swap file, the page explains what it could not verify. A matching offset alone cannot guarantee a successful resume.
 
+## Check protected settings
+
+**Unknown** means the page needs more information. If you see **Permission denied**, choose **Check as Administrator…** in the toolbar or its overflow menu. The service reads all four pages once. The results show what the administrator can access. Choose **Refresh** to return to your own permissions. Saving changes still requires separate authorization.
+
 ## Change a disk passphrase
 
-Go to **Security & Privacy → Disk Encryption**. Find the drive, choose **Manage passphrases…** and authorize inspection. Match the UUID to the drive. A slot is a numbered place where LUKS stores an unlock method. **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
+Go to **Security & Privacy → Disk Encryption**. The page shows encrypted volumes and their mappings. It hides mounted disk images and unrelated drives. Find the drive, choose **Manage passphrases…** and authorize inspection. Match the UUID to the drive. A slot is a numbered place where LUKS stores an unlock method. **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
 
 LUKS2 keeps two copies of its header. When you open **Manage passphrases…** or check a passphrase, cryptsetup may automatically repair a damaged copy. Disk Encryption tells you when it confirms a repair. If the repair changed the settings you reviewed, reopen the dialog before trying again.
 

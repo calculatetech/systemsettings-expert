@@ -97,8 +97,8 @@ msgstr "LUKS-Container"
 msgid "Encrypted container"
 msgstr "Verschlüsselter Container"
 
-msgid "LUKS mapping, persistent key configured. Early unlock is unverified."
-msgstr "LUKS-Zuordnung mit dauerhaftem Schlüssel. Frühe Entsperrung ungeprüft."
+msgid "LUKS mapping, persistent key configured. Early unlock status is unknown."
+msgstr "LUKS-Zuordnung mit dauerhaftem Schlüssel. Status der frühen Entsperrung unbekannt."
 
 msgid "Encrypted mapping, key lifetime unknown"
 msgstr "Verschlüsselte Zuordnung, Gültigkeitsdauer des Schlüssels unbekannt"
@@ -135,9 +135,6 @@ msgstr "Ausgeblendet"
 
 msgid "initramfs-tools"
 msgstr "initramfs-tools"
-
-msgid "Unverified"
-msgstr "Ungeprüft"
 
 msgid "No explicit RESUME in conf.d/resume"
 msgstr "Kein expliziter RESUME-Eintrag in conf.d/resume"
@@ -352,8 +349,8 @@ msgstr "Einige der zugrunde liegenden Geräte sind möglicherweise unverschlüss
 msgid "Plaintext swap can expose memory contents. Check encryption before hibernating."
 msgstr "Unverschlüsselter Auslagerungsspeicher kann Speicherinhalte offenlegen. Prüfen Sie vor dem Ruhezustand die Verschlüsselung."
 
-msgid "No block devices detected"
-msgstr "Keine Blockgeräte erkannt"
+msgid "No encrypted volumes detected"
+msgstr "Keine verschlüsselten Datenträger erkannt"
 
 msgid "Format"
 msgstr "Format"
@@ -493,6 +490,9 @@ msgstr "Der freie Speicherplatz ist unbekannt."
 msgid "No space left after the safety reserve."
 msgstr "Nach Abzug der Sicherheitsreserve ist kein Platz mehr verfügbar."
 
+msgid "The root filesystem is on a disk image."
+msgstr "Das Wurzeldateisystem befindet sich auf einem Datenträgerabbild."
+
 msgid "New swap file on %1"
 msgstr "Neue Auslagerungsdatei auf %1"
 
@@ -544,8 +544,8 @@ msgstr "Aktiviert. Komprimiert Speicherseiten vor der Auslagerung."
 msgid "Available. Recommended with disk swap."
 msgstr "Verfügbar. Für Auslagerung auf Datenträger empfohlen."
 
-msgid "Managed elsewhere or unverified"
-msgstr "Anderweitig verwaltet oder ungeprüft"
+msgid "Managed elsewhere or status unknown"
+msgstr "Anderweitig verwaltet oder Status unbekannt"
 
 msgid "The managed boot or sleep files have changed. Check them before applying settings."
 msgstr "Die verwalteten Dateien für Systemstart oder Energiesparen wurden geändert. Prüfen Sie sie vor dem Anwenden."
@@ -1074,3 +1074,27 @@ msgstr "Verwenden Sie für das neue Passwort und das Wiederherstellungspasswort 
 
 msgid "Cryptsetup repaired a damaged or outdated copy of the LUKS2 header."
 msgstr "Cryptsetup hat eine beschädigte oder veraltete Kopie des LUKS2-Headers repariert."
+
+msgid "Check as Administrator…"
+msgstr "Mit Administratorrechten prüfen …"
+
+msgid "systemd swap unit"
+msgstr "systemd-Auslagerungseinheit"
+
+msgid "Other swap"
+msgstr "Sonstiger Auslagerungsspeicher"
+
+msgid "Administrator access"
+msgstr "Administratorzugriff"
+
+msgid "logind CanHibernate (administrator)"
+msgstr "logind CanHibernate (Administrator)"
+
+msgid "Showing administrator results. Choose Refresh to check again with your own permissions."
+msgstr "Ergebnisse mit Administratorrechten. Wählen Sie „Aktualisieren“, um mit Ihren eigenen Rechten zu prüfen."
+
+msgid "Authorization denied. The previous results are still shown."
+msgstr "Autorisierung verweigert. Die bisherigen Ergebnisse werden weiterhin angezeigt."
+
+msgid "Cannot check as administrator. Make sure plasma-system-extensions-service is installed and up to date."
+msgstr "Prüfung mit Administratorrechten fehlgeschlagen. Stellen Sie sicher, dass plasma-system-extensions-service installiert und aktuell ist."

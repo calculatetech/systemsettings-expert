@@ -33,6 +33,13 @@ KCM.SimpleKCM {
             onTriggered: kcm.refresh()
         },
         Kirigami.Action {
+            objectName: "checkAsAdministrator"
+            text: i18nd("plasma-system-extensions", "Check as Administrator…")
+            icon.name: "dialog-password"
+            enabled: !kcm.busy && !kcm.needsSave
+            onTriggered: kcm.inspectSystem()
+        },
+        Kirigami.Action {
             id: enable
             visible: kcm.editable && !(kcm.sleepPage && kcm.setup.hibernation?.unknown)
             enabled: !kcm.busy && !!editor.item?.canToggle
@@ -59,6 +66,18 @@ KCM.SimpleKCM {
             running: kcm.busy
             visible: running
             Accessible.name: i18nd("plasma-system-extensions", "Reading system information")
+        }
+
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            visible: kcm.accessError.length > 0
+            type: Kirigami.MessageType.Warning
+            text: kcm.accessError
+        }
+        Kirigami.InlineMessage {
+            Layout.fillWidth: true
+            visible: kcm.privileged
+            text: i18nd("plasma-system-extensions", "Showing administrator results. Choose Refresh to check again with your own permissions.")
         }
 
         Loader {

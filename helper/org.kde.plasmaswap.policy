@@ -1,4 +1,13 @@
 <policyconfig>
+  <action id="org.kde.plasmaswap.inspect">
+    <description>Check storage, swap, hibernation and TPM information</description>
+    <message>Authentication is required to read protected system settings</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
   <action id="org.kde.plasmaswap.configure">
     <description>Allow the user to change swap activity, priority or startup settings</description>
     <message>Authentication is required to change swap activity, priority or startup settings</message>

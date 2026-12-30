@@ -13,6 +13,9 @@
 #include <QDBusMessage>
 #include <QDir>
 #include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QProcess>
 #include <QSaveFile>
 #include <QTimer>
@@ -429,6 +432,22 @@ public:
     }
 
 public Q_SLOTS:
+    QByteArray InspectSystem()
+    {
+        idle.start();
+        if (!allowed("inspect"))
+            return {};
+        Snapshot snapshot;
+        scan(snapshot, Probe());
+        // Only the presentation model crosses the bus. Evidence includes private configuration.
+        QJsonObject view;
+        const auto pages = makePages(snapshot, true);
+        for (auto it = pages.cbegin(); it != pages.cend(); ++it)
+            view.insert(it.key(), QJsonArray::fromVariantList(it.value()));
+        view.insert("setup", QJsonObject::fromVariantMap(swapSetup(snapshot).view));
+        return QJsonDocument(view).toJson(QJsonDocument::Compact);
+    }
+
     QVariantMap InspectLuks(QString number, QString uuid)
     {
         idle.start();
@@ -556,7 +575,7 @@ public Q_SLOTS:
         }
         auto policy = setup.view["hibernation"].toMap();
         if (!area.isEmpty() && !policy["supported"].toBool())
-            return policy["reason"].toString();
+            return policy.value("reason", policy.value("error")).toString();
         if (stamp != policy["stamp"].toString() || !policy["error"].toString().isEmpty()
             || minutes < (policy["policyOnly"].toBool() ? -1 : 0) || minutes > 1440
             || (minutes != 0 && !policy["suspend"].toBool())

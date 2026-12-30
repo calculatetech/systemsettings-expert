@@ -55,6 +55,7 @@ Package: kcm-tpm
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  systemsettings | libkf6kcmutils-bin
+Recommends: plasma-system-extensions-service (= ${binary:Version})
 Description: inspect TPM devices and access in Plasma
  Inspect TPM devices and access from a read-only System Settings page.
 

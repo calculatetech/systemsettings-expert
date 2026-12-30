@@ -67,8 +67,12 @@ QVariantMap settings(const Evidence &e)
             || (!enabled && (!path.isEmpty() || minutes || !mode.isEmpty() || pages))
             || (enabled && (path.isEmpty() || !QRegularExpression("^[A-Za-z0-9-]+$").match(uuid).hasMatch()))
             || g != bootConfig(path, uuid, pages) || e.sleepInit != initConfig(uuid)
-            || e.sleepPolicy != sleepConfig(enabled, minutes, mode))
+            || e.sleepPolicy != sleepConfig(enabled, minutes, mode)) {
             error = i18n("The managed boot or sleep files have changed. Check them before applying settings.");
+            // Invalid boot files can contain arbitrary text where a target path was expected.
+            if (configured || !e.sleepInit.isNull())
+                return {{"error", error}, {"unknown", true}};
+        }
     }
     const auto states = e.states.text.simplified().split(' ');
     const bool known = e.states.error.isEmpty() && !e.states.text.isEmpty();

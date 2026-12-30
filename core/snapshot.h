@@ -44,10 +44,11 @@ struct Snapshot {
     const Device *resolve(const QString &spec) const;
     std::optional<bool> suppliesBoot(const Device &) const;
     bool fixedSlot(const Device &) const;
+    bool loopBacked(const Device *device, const QString &path = {}) const;
     bool volatileSwap(const Swap &area) const;
     Swap &area(const QString &spec);
 };
 
 bool enoughMemoryToStop(const QString &path, const Evidence &activity);
 void scan(Snapshot &, const Probe &);
-Pages makePages(Snapshot &snapshot);
+Pages makePages(Snapshot &snapshot, bool administrator = false);
