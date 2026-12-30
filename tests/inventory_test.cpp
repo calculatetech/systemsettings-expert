@@ -1954,6 +1954,13 @@ private Q_SLOTS:
         QCOMPARE(list.size(), 2);
         QVERIFY(volumes.contains("/dev/vda3") && volumes.contains("Archive") && volumes.contains("/data, /home"));
         QVERIFY(volumes.contains("Manage encryption…") && volumes.contains("/extra"));
+        QVERIFY(volumes.contains("TPM unlock…"));
+        QVERIFY(hardware.contains("Show drives") && !hardware.contains("TPM unlock for /dev/vda3…"));
+        const auto toggles = cards(tpm->mainUi(), "driveList");
+        QCOMPARE(toggles.size(), 1);
+        QVERIFY(QMetaObject::invokeMethod(toggles.first(), "click"));
+        QCOMPARE(labels(tpm->mainUi()).count("TPM unlock for /dev/vda3…"), 1);
+        QVERIFY(!labels(tpm->mainUi()).contains("TPM unlock for /dev/mapper/standalone…"));
         QVERIFY(!volumes.contains("Identifier") && !volumes.contains("Backed by"));
         for (auto *item : list) {
             item->setProperty("expanded", true);
@@ -1967,6 +1974,7 @@ private Q_SLOTS:
         refresh(false);
         QVERIFY(volumes.contains("Cannot identify a unique device. Check the UUID and refresh."));
         QVERIFY(!volumes.contains("Manage encryption…") && !volumes.contains("Identifier"));
+        QVERIFY(!hardware.contains("Show drives"));
         for (auto *item : cards(disk->mainUi()))
             item->setProperty("expanded", true);
         const auto expanded = labels(disk->mainUi());

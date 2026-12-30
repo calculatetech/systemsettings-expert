@@ -2,9 +2,9 @@
     "KPlugin": {
         "Name": "Trusted Platform Module",
         "Icon": "security-high",
-        "Description": "Check TPM status and boot measurements",
+        "Description": "Check boot measurements and unlock encrypted drives",
         "Name[de]": "Trusted Platform Module",
-        "Description[de]": "TPM-Status und Startmessungen prüfen"
+        "Description[de]": "Startmessungen prüfen und verschlüsselte Laufwerke entsperren"
     },
     "X-KDE-Keywords": "TPM,TPM2,security,PCR,Secure Boot,measured boot,PIN,hardware,LUKS,firmware",
     "X-KDE-System-Settings-Parent-Category": "security-privacy",

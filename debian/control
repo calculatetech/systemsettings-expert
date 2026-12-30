@@ -56,13 +56,15 @@ Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  systemsettings | libkf6kcmutils-bin
 Recommends: plasma-system-extensions-service (= ${binary:Version})
-Description: inspect TPM and boot measurements in Plasma
- Check device response, Secure Boot, firmware logs and TPM registers.
+Description: inspect boot measurements and unlock drives with a TPM in Plasma
+ Check Secure Boot, firmware logs and TPM registers. Unlock a secondary
+ LUKS2 drive using the TPM with an optional PIN.
 
 Package: plasma-system-extensions-service
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  dbus, polkitd, systemd, util-linux
-Suggests: btrfs-progs, systemd-cryptsetup
+Recommends: systemd-cryptsetup
+Suggests: btrfs-progs
 Description: authorized storage changes for Plasma System Settings
  Check system state and apply swap, hibernation and LUKS changes through Polkit and D-Bus.

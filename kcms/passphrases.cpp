@@ -25,6 +25,7 @@
 #include <QPainter>
 #include <QPrintDialog>
 #include <QPrinter>
+#include <QRegularExpression>
 #include <QToolButton>
 
 namespace {
@@ -145,9 +146,157 @@ bool saveRecovery(QWidget *parent, Luks::Credentials &keys)
     form.addRow(&buttons);
     return dialog.exec() == QDialog::Accepted;
 }
+
+QDBusUnixFileDescriptor sendKeys(const Luks::Credentials &keys)
+{
+    QDBusUnixFileDescriptor packet;
+    int pair[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0) {
+        packet.giveFileDescriptor(pair[1]);
+        const bool sent = keys.sendTo(pair[0]);
+        close(pair[0]);
+        if (sent)
+            return packet;
+    }
+    return {};
 }
 
-void manageCredentials(const QString &path, const QString &number, const QString &uuid)
+void driveUnlock(const QString &path, const QString &number, const QString &uuid, const QVariantMap &info)
+{
+    QDialog dialog(QApplication::activeWindow());
+    dialog.setWindowTitle(i18n("TPM Drive Unlock"));
+    QFormLayout form(&dialog);
+    auto note = [&](const QString &text) {
+        auto *label = new QLabel(text, &dialog);
+        label->setTextFormat(Qt::PlainText);
+        label->setWordWrap(true);
+        form.addRow(label);
+    };
+    note(path);
+    const auto ids = info["tpmIds"].toStringList();
+    const auto pins = info["tpmPins"].toStringList();
+    const auto unknown = info["tpmUnknown"].toStringList();
+    const auto removable = info["tpmRemove"].toStringList();
+    const auto usable = info["usable"].toStringList();
+    const bool ready = info["tpmReady"].toBool();
+    const bool empty = ids.isEmpty() && unknown.isEmpty();
+    QComboBox action, slot, token;
+    for (const auto &id : ids)
+        token.addItem(pins.contains(id) ? i18n("TPM token %1 with PIN", id) : i18n("TPM token %1 without PIN", id), id);
+    if (!info.contains("tpmIds"))
+        note(i18n("TPM status unknown. Update the system service and try again."));
+    else if (empty && info["version"] == "LUKS2")
+        note(i18n("No TPM method set up."));
+    if (!ids.isEmpty())
+        form.addRow(i18n("&Method"), &token);
+    if (!unknown.isEmpty())
+        note(i18n("Unknown TPM settings for tokens %1.", unknown.join(", ")));
+    if (info["version"] != "LUKS2")
+        note(i18n("TPM unlock requires LUKS2."));
+    else if (!info["offline"].toBool() || !info.contains("tpmIds"))
+        note(i18n("Choose a data drive without startup dependencies. Unmount and lock it first, then refresh."));
+    else {
+        if (!ready || (empty && !info["tpmTool"].toBool()))
+            note(i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase."));
+        if (ready && !ids.isEmpty())
+            action.addItem(i18n("Unlock with TPM"), "tpm-unlock");
+        if (usable.isEmpty())
+            note(i18n("No ordinary passphrase slots are available."));
+        else {
+            if (empty && ready && info["tpmTool"].toBool()) {
+                if (!info["tokenSpace"].toBool() || info["available"].toStringList().isEmpty())
+                    note(i18n("Setup requires a free slot, a free token and no existing TPM method."));
+                else {
+                    action.addItem(i18n("Set up TPM with PIN"), "tpm-pin");
+                    action.addItem(i18n("Set up TPM without PIN"), "tpm-enroll");
+                }
+            }
+            action.addItem(i18n("Unlock with passphrase"), "unlock");
+            if (!removable.isEmpty())
+                action.addItem(i18n("Remove TPM method"), "tpm-remove");
+        }
+    }
+    if (ready && removable.size() < ids.size())
+        note(i18n("Only methods with their own slot can be removed."));
+    if (!action.count()) {
+        QDialogButtonBox close(QDialogButtonBox::Close);
+        form.addRow(&close);
+        QObject::connect(&close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        dialog.exec();
+        return;
+    }
+    slot.addItems(usable);
+    form.addRow(i18n("&Action"), &action);
+    form.addRow(i18n("&Current slot"), &slot);
+    QLineEdit pass, pin, confirm;
+    for (auto *field : {&pass, &pin, &confirm})
+        field->setEchoMode(QLineEdit::Password);
+    form.addRow(i18n("Current &passphrase"), &pass);
+    form.addRow(i18n("P&IN"), &pin);
+    form.addRow(i18n("Con&firm PIN"), &confirm);
+    QLabel hint;
+    hint.setWordWrap(true);
+    form.addRow(&hint);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    form.addRow(&buttons);
+    const auto update = [&] {
+        const auto op = action.currentData().toString();
+        const bool use = op == "tpm-unlock", remove = op == "tpm-remove", setupPin = op == "tpm-pin";
+        const bool blocked = remove && !removable.contains(token.currentData().toString());
+        form.setRowVisible(&slot, !use && slot.count() > 1);
+        form.setRowVisible(&pass, !use);
+        form.setRowVisible(&pin, setupPin || (use && pins.contains(token.currentData().toString())));
+        form.setRowVisible(&confirm, setupPin);
+        for (auto *field : {&pass, &pin, &confirm})
+            field->clear();
+        hint.setText(blocked ? i18n("This method does not have its own slot.")
+            : remove ? i18n("Removal revokes this method immediately. You can set it up again after refreshing.")
+            : setupPin || op == "tpm-enroll" ? i18n("Keep your passphrase. Firmware or Secure Boot changes can prevent unlock. This method uses PCR 7 (SHA-256).")
+                + " " + (setupPin ? i18n("Use 4 to 64 digits for your PIN.") : i18n("This computer can unlock the drive without a secret."))
+            : i18n("Unlocking leaves the drive unmounted."));
+        buttons.button(QDialogButtonBox::Ok)->setText(action.currentText());
+        buttons.button(QDialogButtonBox::Ok)->setEnabled(!blocked);
+        dialog.adjustSize();
+    };
+    for (auto *box : {&action, &slot, &token})
+        QObject::connect(box, &QComboBox::currentIndexChanged, update);
+    QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QDBusUnixFileDescriptor packet;
+    QObject::connect(&buttons, &QDialogButtonBox::accepted, [&] {
+        Luks::Credentials keys;
+        if (confirm.isVisible() && (pin.text() != confirm.text() || !QRegularExpression("^[0-9]{4,64}$").match(pin.text()).hasMatch())) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("Enter the same PIN twice using 4 to 64 digits."));
+            return;
+        }
+        if ((pass.isVisible() && !copyKey(pass, keys.current))
+            || (pin.isVisible() && !copyKey(pin, confirm.isVisible() ? keys.replacement : keys.current))) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("Enter each passphrase using 1 to 4096 UTF-8 bytes."));
+            return;
+        }
+        if (action.currentData() == "tpm-remove" && QMessageBox::warning(&dialog, dialog.windowTitle(),
+            i18n("Remove %1 from %2 now?", token.currentText(), uuid), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
+            return;
+        packet = sendKeys(keys);
+        if (packet.isValid())
+            dialog.accept();
+        else
+            QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("Cannot send the passphrases. No changes were made."));
+    });
+    update();
+    if (!dialog.exec())
+        return;
+    for (auto *field : {&pass, &pin, &confirm})
+        field->clear();
+    const auto op = action.currentData().toString();
+    const auto result = request<QString>("Credential", {number, uuid, info["stamp"], op,
+        op == "tpm-unlock" ? -1 : slot.currentText().toInt(),
+        op == "tpm-unlock" || op == "tpm-remove" ? token.currentData().toInt() : -1, QVariant::fromValue(packet)});
+    if (!result.isEmpty())
+        QMessageBox::information(dialog.parentWidget(), action.currentText(), result);
+}
+}
+
+void manageCredentials(const QString &path, const QString &number, const QString &uuid, bool tpm)
 {
     const auto info = request<QVariantMap>("InspectLuks", {number, uuid});
     if (info.isEmpty())
@@ -160,6 +309,8 @@ void manageCredentials(const QString &path, const QString &number, const QString
                              i18n("Could not confirm the volume and its header. Refresh and check the device and UUID."));
         return;
     }
+    if (tpm)
+        return driveUnlock(path, number, uuid, info);
     QDialog dialog(QApplication::activeWindow());
     dialog.setWindowTitle(i18n("Manage Encryption"));
     QFormLayout form(&dialog);
@@ -336,15 +487,10 @@ void manageCredentials(const QString &path, const QString &number, const QString
         if ((op == "start" || op == "stop") && QMessageBox::warning(&dialog, action.currentText(),
                 info["startup"].toString(), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
             return;
-        int pair[2];
-        if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0) {
-            packet.giveFileDescriptor(pair[1]);
-            const bool sent = keys.sendTo(pair[0]);
-            close(pair[0]);
-            if (sent) {
-                dialog.accept();
-                return;
-            }
+        packet = sendKeys(keys);
+        if (packet.isValid()) {
+            dialog.accept();
+            return;
         }
         QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("Cannot send the passphrases. No changes were made."));
     });

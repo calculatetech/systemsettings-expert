@@ -472,12 +472,13 @@ public Q_SLOTS:
                        QDBusUnixFileDescriptor socket)
     {
         idle.start();
-        if (!QStringList{"verify", "add", "change", "remove", "backup", "restore", "start", "stop"}.contains(action))
+        if (!QStringList{"verify", "add", "change", "remove", "backup", "restore", "start", "stop",
+                         "tpm-enroll", "tpm-pin", "tpm-remove", "tpm-unlock", "unlock"}.contains(action))
             return i18n("Unknown passphrase action.");
         if (!allowed("luks." + action))
             return {};
         Luks::Credentials keys;
-        if (!keys.receive(socket.fileDescriptor()))
+        if (!keys.receive(socket.fileDescriptor(), action == "tpm-unlock"))
             return i18n("Cannot read the passphrases. No changes were made.");
         Luks::Startup startup;
         const auto volume = volumeFor(number, uuid, startup);

@@ -39,7 +39,7 @@ struct Credentials {
         return send(fd, this, sizeof(*this), MSG_NOSIGNAL | MSG_DONTWAIT) == sizeof(*this);
     }
 
-    bool receive(int fd)
+    bool receive(int fd, bool allowEmpty = false)
     {
         int kind, domain;
         socklen_t len = sizeof(kind);
@@ -55,7 +55,7 @@ struct Credentials {
                 if (field[i])
                     return false;
         }
-        return current[0];
+        return allowEmpty || current[0];
     }
 };
 }

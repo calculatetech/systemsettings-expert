@@ -774,6 +774,9 @@ QVariantList volumes(const Snapshot &s)
         item.insert("details", details.rows);
         if (identified)
             item.insert("luks", QVariantMap{{"number", d.number}, {"uuid", d.uuid}});
+        if (identified && (d.type == "disk" || d.type == "part") && s.suppliesBoot(d) != true
+            && !mounts.contains("/") && !mounts.contains("/boot") && !mounts.contains("/boot/efi"))
+            item.insert("driveUnlock", true);
         page << item;
     }
     if (page.isEmpty())
@@ -878,5 +881,14 @@ Pages makePages(Snapshot &s, bool administrator)
     swapPages(pages, s, administrator);
     pages["diskencryption"] = volumes(s);
     pages["tpm"] = tpm(s.evidence, administrator);
+    QVariantList drives;
+    for (const auto &volume : pages["diskencryption"])
+        if (volume.toMap().value("driveUnlock").toBool())
+            drives << volume;
+    if (!drives.isEmpty()) {
+        auto section = Section{i18n("Drive unlock"), "drive-encrypted"}.render().toMap();
+        section.insert("drives", drives);
+        pages["tpm"] << section;
+    }
     return pages;
 }

@@ -23,6 +23,8 @@ private Q_SLOTS:
             QCOMPARE(send(pair[0], QByteArray(n, 'x').constData(), n, 0), n);
             QVERIFY(!in.receive(pair[1]));
         }
+        QVERIFY(out.sendTo(pair[0]) && !in.receive(pair[1]));
+        QVERIFY(out.sendTo(pair[0]) && in.receive(pair[1], true));
         memset(out.current, 'x', sizeof(out.current));
         QVERIFY(out.sendTo(pair[0]) && !in.receive(pair[1]));
         out.current[4096] = 0;
@@ -74,6 +76,10 @@ private Q_SLOTS:
         auto run = [&](QString action, bool fresh = true) {
             return Luks::apply(v, dir.path(), info()["stamp"].toString(), action, 0, -1, keys, [=] { return fresh; });
         };
+        QVERIFY(info()["tpmIds"].toStringList().isEmpty());
+        QVERIFY(info()["tpmUnknown"].toStringList().isEmpty());
+        QCOMPARE(info()["tokenSpace"].toBool(), type == "luks2");
+        QVERIFY(run("tpm-enroll").contains("changed"));
         QVERIFY(run("backup").contains("verified"));
         const auto list = info()["backups"].toStringList();
         QCOMPARE(list.size(), 1);

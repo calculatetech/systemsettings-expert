@@ -1,8 +1,8 @@
-# Testing Plasma System Extensions 0.6
+# Testing Plasma System Extensions 0.7
 
 ## Build and test on Debian 13
 
-Follow the [build and launch instructions](../README.md#try-06-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+Follow the [build and launch instructions](../README.md#try-07-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
 
 ## Inspect the TPM
 
@@ -19,6 +19,16 @@ ctest --test-dir build -R 'inventory_(tpmEvidence|empty|devices|inaccessible|dis
 
 The [Linux TPM interface](https://github.com/torvalds/linux/blob/v6.12/drivers/char/tpm/tpm-sysfs.c) exposes measurement registers by bank. A readable, nonempty firmware event log counts as available. The page does not replay the log or verify the measurements. See the [Linux PCR registry](https://uapi-group.org/specifications/specs/linux_tpm_pcr_registry/) for common uses.
 
+## TPM drive unlock
+
+Use a disposable Debian 13 guest with a fresh software TPM 2.0, systemd-cryptsetup, the Plasma service and a spare LUKS2 drive. Put a test file on it and keep its passphrase. Unmount and lock it. Use a simple disk or partition without startup or resume dependencies. The service checks for the systemd token plugin and /dev/tpmrm0.
+
+1. Open **Show drives** in Trusted Platform Module or **TPM unlock…** in Disk Encryption. Cancel once. Compare the header with `cryptsetup luksDump DEVICE` before and after.
+2. Set up TPM unlock with your passphrase. Try mismatched PIN entries first. Confirm a PIN and check the new systemd-tpm2 token, its PIN flag and SHA-256 PCR 7. This register usually measures Secure Boot policy. It cannot establish that all boot software is safe.
+3. Choose **Unlock with TPM**. Mount the reported mapping, read the test file, unmount and lock it. Repeat after changing register 7 **only in the disposable guest** with `tpm2_pcrextend 7:sha256=$(printf %064d 1)`. Expect TPM unlock to fail. Choose **Unlock with passphrase** and read the same file.
+4. Check why the measurement changed before trusting the new state. Unmount and lock the drive, then refresh. **Remove TPM method** revokes the selected method immediately after confirmation and passphrase verification. Shared slots stay protected. Refresh and set up TPM unlock again. Try without a PIN and confirm that both unlock methods work.
+5. Repeat with an external systemd enrollment. A missing TPM should leave passphrase unlock available. An interrupted header edit can leave a protected backup under /var/lib. Check the slots before retrying. Restoring an old header can restore revoked access.
+
 ## Install local packages
 
 Start a fresh shell in the disposable desktop. Build in a writable checkout with a writable parent directory.
@@ -30,20 +40,20 @@ dpkg-buildpackage -us -uc -b
 As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
 
 ```sh
-apt-get install --no-install-recommends ../plasma-system-extensions-common_0.6.0_*.deb ../kcm-virtualmemory_0.6.0_*.deb
+apt-get install --no-install-recommends ../plasma-system-extensions-common_0.7.0_*.deb ../kcm-virtualmemory_0.7.0_*.deb
 ```
 
 For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
 
 ```sh
-apt-get install ../plasma-system-extensions-service_0.6.0_*.deb
+apt-get install ../plasma-system-extensions-service_0.7.0_*.deb
 ```
 
 For all four pages and the service, install the metapackage and its local dependencies together.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_0.6.0_*.deb ../plasma-system-extensions_0.6.0_*.deb ../plasma-system-extensions-service_0.6.0_*.deb \
-  ../kcm-virtualmemory_0.6.0_*.deb ../kcm-hibernation_0.6.0_*.deb ../kcm-disk-encryption_0.6.0_*.deb ../kcm-tpm_0.6.0_*.deb
+apt-get install ../plasma-system-extensions-common_0.7.0_*.deb ../plasma-system-extensions_0.7.0_*.deb ../plasma-system-extensions-service_0.7.0_*.deb \
+  ../kcm-virtualmemory_0.7.0_*.deb ../kcm-hibernation_0.7.0_*.deb ../kcm-disk-encryption_0.7.0_*.deb ../kcm-tpm_0.7.0_*.deb
 ```
 
 Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.

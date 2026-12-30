@@ -151,6 +151,24 @@ KCM.SimpleKCM {
                     model: group.modelData.rows
                     delegate: Field {}
                 }
+                Controls.ToolButton {
+                    id: revealDrives
+                    objectName: visible ? "driveList" : ""
+                    visible: !!group.modelData.drives
+                    checkable: true
+                    icon.name: checked ? "arrow-down" : "arrow-right"
+                    text: checked ? i18nd("plasma-system-extensions", "Hide drives") : i18nd("plasma-system-extensions", "Show drives")
+                }
+                Repeater {
+                    model: revealDrives.checked ? group.modelData.drives : []
+                    delegate: Controls.Button {
+                        required property var modelData
+                        icon.name: "dialog-password"
+                        text: i18nd("plasma-system-extensions", "TPM unlock for %1…", modelData.title)
+                        enabled: !kcm.busy
+                        onClicked: kcm.manage(modelData.title, modelData.luks.number, modelData.luks.uuid, true)
+                    }
+                }
                 Flow {
                     Layout.fillWidth: true
                     visible: !!group.modelData.details
@@ -160,7 +178,14 @@ KCM.SimpleKCM {
                         enabled: !kcm.busy
                         text: i18nd("plasma-system-extensions", "Manage encryption…")
                         icon.name: "dialog-password"
-                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid)
+                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, false)
+                    }
+                    Controls.Button {
+                        visible: !!group.modelData.driveUnlock
+                        enabled: !kcm.busy
+                        text: i18nd("plasma-system-extensions", "TPM unlock…")
+                        icon.name: "security-high"
+                        onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, true)
                     }
                     Controls.ToolButton {
                         id: details

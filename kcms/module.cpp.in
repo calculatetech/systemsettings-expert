@@ -19,7 +19,7 @@
 #endif
 
 #ifdef DISK_SETTINGS
-void manageCredentials(const QString &path, const QString &number, const QString &uuid);
+void manageCredentials(const QString &path, const QString &number, const QString &uuid, bool tpm);
 #endif
 
 class @plugin@ : public KQuickConfigModule
@@ -58,13 +58,13 @@ public:
     }
 
 #ifdef DISK_SETTINGS
-    Q_INVOKABLE void manage(const QString &path, const QString &number, const QString &uuid)
+    Q_INVOKABLE void manage(const QString &path, const QString &number, const QString &uuid, bool tpm)
     {
         if (busy())
             return;
         applying = true;
         Q_EMIT updated();
-        manageCredentials(path, number, uuid);
+        manageCredentials(path, number, uuid, tpm);
         applying = false;
         refresh();
     }

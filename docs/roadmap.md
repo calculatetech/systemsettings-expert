@@ -10,11 +10,10 @@ No task is active.
 
 ## Planned next
 
-- ⏭ **PSE-007 · 0.7 · Unlock secondary volumes with a TPM.** Support an optional PIN. Verify recovery after a policy change.
+- ⏭ **PSE-008 · 0.8 · Unlock boot volumes.** Enable enrollment only for verified early boot configurations. Test a recovery passphrase when the token fails.
 
 ## Planned later
 
-- ◻ **PSE-008 · 0.8 · Unlock boot volumes.** Enable enrollment only for verified early boot configurations. Test a recovery passphrase when the token fails.
 - ◻ **PSE-009 · 0.9 · Broaden support.** Add FIDO2 and advanced policies. Run failure recovery tests and validate Kubuntu 26.04.
 - ◻ **PSE-010 · 1.0 · Ship independent Debian packages.** Test upgrades and removal, publish the support matrix and write administrator instructions. Consider in-place encryption of existing system volumes only after 1.0.
 
@@ -28,6 +27,7 @@ No task is declined.
 
 ## Completed
 
+- ✅ **PSE-007 · 0.7 · Unlock secondary volumes with a TPM.** Open a locked LUKS2 data drive from either TPM or Disk Encryption, with an optional PIN. [Guest tests](testing.md#tpm-drive-unlock) verified passphrase recovery and fresh enrollment after a PCR change.
 - ✅ **PSE-006 · 0.6 · Inspect trusted boot.** See TPM status, Secure Boot and boot log availability. Expand device details and platform configuration registers (PCRs) separately. [Test the read-only checks](testing.md#inspect-the-tpm) with and without administrator access.
 - ✅ **PSE-005 · 0.5 · Recover and unlock secondary disks.** Disk Encryption keeps mount points and actions visible while technical details stay collapsed. Generate recovery keys, back up and restore LUKS headers, and configure optional startup mounts with protected keys. [Guest tests](testing.md#secondary-drives) covered interrupted setup, delayed unlock and a missing drive.
 - ✅ **PSE-004 · 0.4 · Manage LUKS1 and LUKS2 credentials.** Verify, add, change and remove passphrases. Protect startup recovery slots and report automatic header repairs detected during [disk checks](testing.md#test-disk-passphrases). Filter device lists and offer a one-time administrator check on all four pages.

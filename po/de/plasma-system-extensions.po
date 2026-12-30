@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 msgid ""
 msgstr ""
-"Project-Id-Version: plasma-system-extensions 0.6.0\n"
+"Project-Id-Version: plasma-system-extensions 0.7.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-30 01:05-0500\n"
 "PO-Revision-Date: 2026-12-28 18:00+0000\n"
@@ -1350,3 +1350,117 @@ msgstr "Register ausblenden"
 
 msgid "Platform configuration registers (PCRs) record measurements during startup. Firmware and software updates can change them. PCR 7 usually reflects the Secure Boot policy."
 msgstr "Plattformkonfigurationsregister (PCRs) zeichnen Messwerte beim Start auf. Firmware- und Softwareaktualisierungen können die Werte ändern. PCR 7 bildet in der Regel die Richtlinie für Secure Boot ab."
+
+msgid "&Method"
+msgstr "&Methode"
+
+msgid "Check the TPM and install systemd-cryptsetup, or use your passphrase."
+msgstr "Prüfen Sie das TPM und installieren Sie systemd-cryptsetup oder verwenden Sie Ihre Passphrase."
+
+msgid "Choose a data drive without startup dependencies. Unmount and lock it first, then refresh."
+msgstr "Wählen Sie ein Datenlaufwerk ohne Startabhängigkeiten. Hängen Sie es aus, sperren Sie es und aktualisieren Sie die Ansicht."
+
+msgid "Con&firm PIN"
+msgstr "PIN &bestätigen"
+
+msgid "Could not confirm the TPM change. Check the unlock methods before retrying. An administrator can check the protected backup in %1."
+msgstr "Die TPM-Änderung konnte nicht bestätigt werden. Prüfen Sie vor einem neuen Versuch die Entsperrmethoden. Ein Administrator kann die geschützte Sicherung in %1 prüfen."
+
+msgid "Could not unlock the drive with this passphrase."
+msgstr "Das Laufwerk ließ sich mit dieser Passphrase nicht entsperren."
+
+msgid "Drive unlock"
+msgstr "Laufwerksentsperrung"
+
+msgid "Enter the same PIN twice using 4 to 64 digits."
+msgstr "Geben Sie zweimal dieselbe PIN mit 4 bis 64 Ziffern ein."
+
+msgid "Keep your passphrase. Firmware or Secure Boot changes can prevent unlock. This method uses PCR 7 (SHA-256)."
+msgstr "Bewahren Sie Ihre Passphrase auf. Änderungen an Firmware oder Secure Boot können das Entsperren verhindern. Diese Methode verwendet PCR 7 (SHA-256)."
+
+msgid "No TPM method set up."
+msgstr "Keine TPM-Methode eingerichtet."
+
+msgid "Only methods with their own slot can be removed."
+msgstr "Nur Methoden mit eigenem Schlüsselplatz können entfernt werden."
+
+msgid "P&IN"
+msgstr "P&IN"
+
+msgid "Removal revokes this method immediately. You can set it up again after refreshing."
+msgstr "Das Entfernen deaktiviert diese Methode sofort. Nach dem Aktualisieren können Sie sie erneut einrichten."
+
+msgid "Remove %1 from %2 now?"
+msgstr "%1 jetzt von %2 entfernen?"
+
+msgid "Remove TPM method"
+msgstr "TPM-Methode entfernen"
+
+msgid "Set up TPM with PIN"
+msgstr "TPM mit PIN einrichten"
+
+msgid "Set up TPM without PIN"
+msgstr "TPM ohne PIN einrichten"
+
+msgid "Setup requires a free slot, a free token and no existing TPM method."
+msgstr "Die Einrichtung benötigt einen freien Schlüsselplatz und einen freien Token. Es darf noch keine TPM-Methode vorhanden sein."
+
+msgid "Show drives"
+msgstr "Laufwerke anzeigen"
+
+msgid "Hide drives"
+msgstr "Laufwerke ausblenden"
+
+msgid "TPM Drive Unlock"
+msgstr "Laufwerk mit TPM entsperren"
+
+msgid "TPM status unknown. Update the system service and try again."
+msgstr "TPM-Status unbekannt. Aktualisieren Sie den Systemdienst und versuchen Sie es erneut."
+
+msgid "TPM token %1 with PIN"
+msgstr "TPM-Token %1 mit PIN"
+
+msgid "TPM token %1 without PIN"
+msgstr "TPM-Token %1 ohne PIN"
+
+msgid "TPM unlock and recovery passphrase verified."
+msgstr "TPM-Entsperrung und Wiederherstellungspassphrase geprüft."
+
+msgid "TPM unlock failed. Check the PIN or use your passphrase. Firmware or Secure Boot settings may have changed."
+msgstr "TPM-Entsperrung fehlgeschlagen. Prüfen Sie die PIN oder verwenden Sie Ihre Passphrase. Möglicherweise wurden die Firmware oder die Secure-Boot-Einstellungen geändert."
+
+msgid "TPM unlock for %1…"
+msgstr "TPM-Entsperrung für %1…"
+
+msgid "TPM unlock removed. Recovery passphrase verified."
+msgstr "TPM-Entsperrung entfernt. Wiederherstellungspassphrase geprüft."
+
+msgid "TPM unlock requires LUKS2."
+msgstr "Die TPM-Entsperrung erfordert LUKS2."
+
+msgid "TPM unlock…"
+msgstr "TPM-Entsperrung…"
+
+msgid "This computer can unlock the drive without a secret."
+msgstr "Dieser Rechner kann das Laufwerk ohne Eingabe einer PIN oder Passphrase entsperren."
+
+msgid "This method does not have its own slot."
+msgstr "Diese Methode hat keinen eigenen Schlüsselplatz."
+
+msgid "Unknown TPM settings for tokens %1."
+msgstr "Unbekannte TPM-Einstellungen für Token %1."
+
+msgid "Unlock with TPM"
+msgstr "Mit TPM entsperren"
+
+msgid "Unlock with passphrase"
+msgstr "Mit Passphrase entsperren"
+
+msgid "Unlocked as /dev/mapper/%1. The drive is ready to mount."
+msgstr "Als /dev/mapper/%1 entsperrt. Das Laufwerk kann eingehängt werden."
+
+msgid "Unlocking leaves the drive unmounted."
+msgstr "Das Laufwerk wird beim Entsperren nicht eingehängt."
+
+msgid "Use 4 to 64 digits for your PIN."
+msgstr "Verwenden Sie 4 bis 64 Ziffern für Ihre PIN."

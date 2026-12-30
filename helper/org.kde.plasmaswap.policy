@@ -143,4 +143,49 @@
       <allow_active>auth_admin</allow_active>
     </defaults>
   </action>
+  <action id="org.kde.plasmaswap.luks.tpm-enroll">
+    <description>Allow the user to set up TPM unlock without a PIN</description>
+    <message>Authentication is required to set up TPM unlock without a PIN</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.tpm-pin">
+    <description>Allow the user to set up TPM unlock with a PIN</description>
+    <message>Authentication is required to set up TPM unlock with a PIN</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.tpm-remove">
+    <description>Allow the user to remove a TPM unlock method</description>
+    <message>Authentication is required to remove a TPM unlock method</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.tpm-unlock">
+    <description>Allow the user to unlock a drive with the TPM</description>
+    <message>Authentication is required to unlock a drive with the TPM</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
+  <action id="org.kde.plasmaswap.luks.unlock">
+    <description>Allow the user to unlock a drive with its passphrase</description>
+    <message>Authentication is required to unlock a drive with its passphrase</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin</allow_active>
+    </defaults>
+  </action>
 </policyconfig>

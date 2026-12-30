@@ -1,15 +1,15 @@
 # Plasma System Extensions
 
-**Manage swap, hibernation and disk passphrases from KDE System Settings.** When memory runs low, Linux can move less-used data out of RAM. Open **Virtual Memory**, turn on **Enable swap** in the upper right, review the suggested storage and size, then choose **Apply**.
+**Manage swap, hibernation and encrypted drives from KDE System Settings.** When memory runs low, Linux can move less-used data out of RAM. Open **Virtual Memory**, turn on **Enable swap** in the upper right, review the suggested storage and size, then choose **Apply**.
 
 - **Overview** reuses an eligible swap area or offers a new file. You can adjust the file size and allow room for hibernation.
 - **Swap Methods** explains what your machine supports. A fully partitioned disk can still have space for a file.
 - **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
 - **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
 - **Disk Encryption** shows where each encrypted drive is mounted. Make a recovery key, back up the LUKS header or set a data drive to unlock when Linux starts.
-- **Trusted Platform Module** shows whether Linux sees the security chip, whether Secure Boot is on and whether the boot event log is available.
+- **Trusted Platform Module** lets your computer unlock a data drive with its security chip. Add a PIN if you want a second check.
 
-**0.6 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
+**0.7 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
 
@@ -29,7 +29,7 @@ Suppose you recreate a swap file at the same path. Linux can use the new file ri
 
 In the [ext4 test case](docs/testing.md#what-the-checks-showed), Virtual Memory and Hibernation both find the same file. Hibernation shows that the boot settings point to page **32** and the file now starts at page **64**. It previews `resume_offset=64` so you can see exactly what changed.
 
-On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a private file after authorization. When you resize a managed resume file, the service calculates its new position and rebuilds the boot files. Restart before hibernating. Trusted Platform Module remains read-only. If Linux restricts access to a swap file, the page explains what it could not verify. A matching offset alone cannot guarantee a successful resume.
+On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a private file after authorization. When you resize a managed resume file, the service calculates its new position and rebuilds the boot files. Restart before hibernating. If Linux restricts access to a swap file, the page explains what it could not verify. A matching offset alone cannot guarantee a successful resume.
 
 ## Check protected settings
 
@@ -39,7 +39,15 @@ On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a priva
 
 Open **Security & Privacy → Trusted Platform Module**. If access is restricted, choose **Check as Administrator…**. A response confirms that the chip answered a read-only request. It cannot tell you whether the computer started with trusted software.
 
-**Show details** reveals the manufacturer ID, firmware version, Linux driver and measurement banks. **Show registers** reveals the individual measurements. This page cannot change the chip or enroll a drive.
+**Show details** reveals the manufacturer ID, firmware version, Linux driver and measurement banks. **Show registers** reveals the individual measurements.
+
+## Unlock a data drive with the TPM
+
+Choose **Show drives** on the TPM page or **TPM unlock…** in Disk Encryption. Select a locked LUKS2 data drive without startup dependencies. The dialog reads its current TPM methods, including those set up elsewhere.
+
+Use your existing passphrase to set up unlock. The default asks for a PIN. Without a PIN, someone with your computer may be able to unlock the drive. Choose **Unlock with TPM** to open it, then mount it in your file manager. This leaves startup settings alone.
+
+**Keep your passphrase.** Firmware or Secure Boot changes can prevent the chip from releasing the key. Choose **Unlock with passphrase** to recover your files. [Test recovery in a disposable VM](docs/testing.md#tpm-drive-unlock).
 
 ## Manage an encrypted drive
 
@@ -70,11 +78,11 @@ Unlock the secondary ext4 drive first. Choose **Enable automatic mounting** and 
 | swap, zram | System → Virtual Memory | Which swap areas are active, how much they use and which should start at boot | `kcm-virtualmemory` |
 | resume, hibernate | System → Hibernation | Whether the resume device and file location agree with active swap | `kcm-hibernation` |
 | LUKS, disk | Security & Privacy → Disk Encryption | Passphrases, recovery and automatic mounting | `kcm-disk-encryption` |
-| TPM, PIN | Security & Privacy → Trusted Platform Module | Device response, Secure Boot, boot log availability and register values | `kcm-tpm` |
+| TPM, PIN | Security & Privacy → Trusted Platform Module | Drive unlock, Secure Boot, boot log and register values | `kcm-tpm` |
 
 Press **F5** to refresh or **Page Up** and **Page Down** to scroll. The pages are available in English and German.
 
-## Try 0.6 without installing it
+## Try 0.7 without installing it
 
 On a Debian 13 Plasma desktop, run these commands from the repository root. Only the dependencies need administrator access.
 

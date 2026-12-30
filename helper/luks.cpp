@@ -5,6 +5,11 @@
 #include <KLocalizedString>
 #include <QCryptographicHash>
 #include <QDir>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QLibrary>
 #include <QFile>
 #include <QRegularExpression>
 #include <QtEndian>
@@ -78,6 +83,15 @@ struct RepairCheck {
     }
 };
 
+crypt_token_validate_func tpmValidator()
+{
+    const auto path = QString::fromLocal8Bit(crypt_token_external_path());
+    const auto file = path + "/libcryptsetup-token-systemd-tpm2.so";
+    if (path.isEmpty() || !QFileInfo::exists(file))
+        return nullptr;
+    return reinterpret_cast<crypt_token_validate_func>(QLibrary::resolve(file, "cryptsetup_token_validate"));
+}
+
 struct Header {
     bool &repaired;
     crypt_device *cd = nullptr;
@@ -85,6 +99,59 @@ struct Header {
     QList<int> bound;
     QString type;
     ~Header() { crypt_free(cd); }
+
+    struct Token {
+        int slot;
+        bool pin, dedicated, standard;
+    };
+    QMap<int, Token> tpm;
+    QStringList unknownTokens;
+    bool tokenSpace = false;
+
+    static bool encoded(const QJsonValue &field, bool hex)
+    {
+        const auto values = field.isArray() ? field.toArray() : QJsonArray{field};
+        return !values.isEmpty() && std::all_of(values.begin(), values.end(), [hex](const QJsonValue &value) {
+            const auto text = value.toString().toLatin1();
+            return !text.isEmpty() && (hex ? QByteArray::fromHex(text).toHex() == text.toLower()
+                                         : bool(QByteArray::fromBase64Encoding(text, QByteArray::AbortOnBase64DecodingErrors)));
+        });
+    }
+
+    void readTokens(int count)
+    {
+        for (int id = 0; id < count; ++id) {
+            const char *json = nullptr;
+            if (crypt_token_status(cd, id, nullptr) == CRYPT_TOKEN_INACTIVE) {
+                tokenSpace = true;
+                continue;
+            }
+            const auto data = crypt_token_json_get(cd, id, &json) >= 0 ? QJsonDocument::fromJson(json).object() : QJsonObject{};
+            if (!data.isEmpty() && data["type"] != "systemd-tpm2")
+                continue;
+            const auto validate = tpmValidator();
+            const auto slotsArray = data["keyslots"].toArray();
+            bool ok = false;
+            const int slot = slotsArray.at(0).toString().toInt(&ok);
+            const auto pcrs = data["tpm2-pcrs"].toArray();
+            if (!json || (validate && validate(cd, json) != 0) || !ok || !bound.contains(slot) || crypt_token_is_assigned(cd, id, slot)
+                || (data.contains("tpm2-pin") && !data["tpm2-pin"].isBool())
+                || !encoded(data["tpm2-blob"], false) || !encoded(data["tpm2-policy-hash"], true)
+                || !data["tpm2-pcrs"].isArray() || std::any_of(pcrs.begin(), pcrs.end(), [](const QJsonValue &pcr) {
+                    return pcr.toInt(-1) < 0 || pcr.toInt() >= 24;
+                })) {
+                unknownTokens << QString::number(id);
+                continue;
+            }
+            // Without the validator we can show the declared PIN, but cannot safely retire the slot.
+            bool dedicated = validate && slotsArray.size() == 1;
+            for (int other = 0; other < count; ++other)
+                if (other != id && crypt_token_is_assigned(cd, other, slot) != -ENOENT)
+                    dedicated = false;
+            tpm.insert(id, {slot, data["tpm2-pin"].toBool(), dedicated,
+                            pcrs == QJsonArray{7} && data["tpm2-pcr-bank"] == "sha256"});
+        }
+    }
 
     bool grubSlot(int slot) const
     {
@@ -149,6 +216,7 @@ struct Header {
             else
                 reserved << i18n("Slot %1 (unavailable)", number);
         }
+        readTokens(tokens);
         for (const auto &n : usable)
             if (v.boot && (!*v.boot || grubSlot(n.toInt())))
                 recovery << n;
@@ -309,6 +377,48 @@ QString headerAction(const Luks::Volume &v, const QString &directory, const QStr
 }
 }
 
+static bool providerReady()
+{
+    return tpmValidator() && !access("/dev/tpmrm0", R_OK | W_OK);
+}
+
+static bool enroll(const Luks::Volume &v, const Luks::Credentials &keys)
+{
+    // Only links to inherited descriptors can remain after a crash.
+    QTemporaryDir dir("/run/pse-XXXXXX");
+    auto write = [&](QFile &file, const QString &name, const char *value) {
+        const int fd = ::open(QFile::encodeName(dir.path()), O_TMPFILE | O_RDWR, 0600);
+        if (fd < 0)
+            return false;
+        if (!file.open(fd, QIODevice::WriteOnly, QFile::AutoCloseHandle)) {
+            close(fd);
+            return false;
+        }
+        return file.write(value) == qint64(strlen(value)) && file.flush()
+            && QFile::link("/proc/self/fd/" + QString::number(fd), dir.filePath(name));
+    };
+    QFile key, code;
+    const bool pin = *keys.replacement;
+    if (!dir.isValid() || !write(key, "key", keys.current) || (pin && !write(code, "cryptenroll.new-tpm2-pin", keys.replacement)))
+        return false;
+    QProcess process;
+    QProcessEnvironment env;
+    env.insert("CREDENTIALS_DIRECTORY", dir.path());
+    process.setProcessEnvironment(env);
+    process.setStandardInputFile(QProcess::nullDevice());
+    process.setStandardOutputFile(QProcess::nullDevice());
+    process.setStandardErrorFile(QProcess::nullDevice());
+    process.start("/usr/bin/systemd-cryptenroll", {"--unlock-key-file=" + dir.filePath("key"),
+        "--tpm2-device=/dev/tpmrm0", "--tpm2-pcrs=7:sha256", "--tpm2-public-key=", "--tpm2-pcrlock=",
+        pin ? "--tpm2-with-pin=yes" : "--tpm2-with-pin=no", v.path});
+    return process.waitForFinished(120000) && process.exitStatus() == QProcess::NormalExit && !process.exitCode();
+}
+
+static int activate(crypt_device *cd, const char *name, int token, const char *pin)
+{
+    return crypt_activate_by_token_pin(cd, name, "systemd-tpm2", token, *pin ? pin : nullptr, strlen(pin), nullptr, 0);
+}
+
 QVariantMap Luks::inspect(const Volume &v, const QString &directory)
 {
     QTemporaryDir work(directory + "/pse-luks-XXXXXX");
@@ -320,7 +430,18 @@ QVariantMap Luks::inspect(const Volume &v, const QString &directory)
     const auto notice = repaired ? repairNotice() : QString();
     if (stamp.isEmpty())
         return repaired ? QVariantMap{{"notice", notice}} : QVariantMap{};
-    return {{"backups", archives(directory, v.uuid)}, {"offline", v.offline}, {"notice", notice}, {"stamp", stamp}, {"version", header.type}, {"available", header.free}, {"usable", header.usable},
+    QStringList ids, pins, removable;
+    for (auto it = header.tpm.cbegin(); it != header.tpm.cend(); ++it) {
+        const auto id = QString::number(it.key());
+        ids << id;
+        if (it->pin)
+            pins << id;
+        if (it->dedicated)
+            removable << id;
+    }
+    return {{"tpmIds", ids}, {"tpmPins", pins}, {"tpmRemove", removable}, {"tpmUnknown", header.unknownTokens},
+            {"tpmReady", providerReady()}, {"tpmTool", !access("/usr/bin/systemd-cryptenroll", X_OK)},
+            {"tokenSpace", header.tokenSpace}, {"backups", archives(directory, v.uuid)}, {"offline", v.offline}, {"notice", notice}, {"stamp", stamp}, {"version", header.type}, {"available", header.free}, {"usable", header.usable},
             {"bootKnown", v.boot.has_value()}, {"boot", v.boot.value_or(false)}, {"recovery", header.recovery},
             {"reserved", header.reserved}, {"pinned", v.pinned},
             {"cipher", QString::fromLatin1(crypt_get_cipher(header.cd)) + "-" + QString::fromLatin1(crypt_get_cipher_mode(header.cd))},
@@ -335,8 +456,43 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
     const bool add = action == "change" || action == "add";
     Header old{repaired};
     QTemporaryDir work(directory + "/pse-luks-XXXXXX");
-    if (!work.isValid() || !old.load(v) || stamp.isEmpty() || old.backup(v, work.filePath("header")) != stamp
-        || (action != "keyfile" && (!old.usable.contains(QString::number(slot)) || (!retire && !add && action != "verify")))
+    if (!work.isValid() || !old.load(v) || stamp.isEmpty() || old.backup(v, work.filePath("header")) != stamp)
+        return stale();
+    const bool setup = action == "tpm-enroll" || action == "tpm-pin";
+    const bool forget = action == "tpm-remove";
+    const bool token = action == "tpm-unlock";
+    const bool open = token || action == "unlock";
+    const bool tpmAction = setup || forget || open;
+    if (tpmAction) {
+        if (!v.offline || v.boot != false || v.pinned || old.type != CRYPT_LUKS2
+            || *keys.recovery || (!token && (!*keys.current || !old.usable.contains(QString::number(slot))))
+            || ((forget || token) ? !old.tpm.contains(recovery) : recovery != -1)
+            || (token && (slot != -1 || bool(*keys.current) != old.tpm[recovery].pin))
+            || (forget && !old.tpm[recovery].dedicated)
+            || (action == "tpm-pin") != bool(*keys.replacement))
+            return stale();
+        if ((setup || token) && !providerReady())
+            return i18n("Check the TPM and install systemd-cryptsetup, or use your passphrase.");
+        if (setup && (!old.tpm.isEmpty() || !old.unknownTokens.isEmpty() || old.free.isEmpty()
+                      || !old.tokenSpace || access("/usr/bin/systemd-cryptenroll", X_OK)))
+            return i18n("Setup requires a free slot, a free token and no existing TPM method.");
+        if (setup && *keys.replacement && (strlen(keys.replacement) < 4 || strlen(keys.replacement) > 64
+            || strspn(keys.replacement, "0123456789") != strlen(keys.replacement)))
+            return i18n("Use 4 to 64 digits for your PIN.");
+        if (open) {
+            // Startup::plan checks this name against crypttab and fstab.
+            const auto name = ("pse-" + v.uuid).toLatin1();
+            if (!stillCurrent() || crypt_status(old.cd, name.constData()) != CRYPT_INACTIVE)
+                return stale();
+            const int result = token ? activate(old.cd, name.constData(), recovery, keys.current)
+                : crypt_activate_by_passphrase(old.cd, name.constData(), slot, keys.current, strlen(keys.current), 0);
+            if (result < 0)
+                return token ? i18n("TPM unlock failed. Check the PIN or use your passphrase. Firmware or Secure Boot settings may have changed.")
+                             : i18n("Could not unlock the drive with this passphrase.");
+            success = true;
+            return i18n("Unlocked as /dev/mapper/%1. The drive is ready to mount.", QString::fromLatin1(name));
+        }
+    } else if ((action != "keyfile" && (!old.usable.contains(QString::number(slot)) || (!retire && !add && action != "verify")))
         || (action != "keyfile" && !*keys.current) || retire != bool(*keys.recovery) || add != bool(*keys.replacement)
         || (!retire && recovery != -1))
         return stale();
@@ -388,7 +544,7 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
     if (!stillCurrent() || !fresh.load(v) || fresh.backup(v, work.filePath("check")) != stamp)
         return stale();
     QFile::remove(work.filePath("check"));
-    const int next = add ? fresh.free.first().toInt() : -1;
+    const int next = add ? fresh.free.first().toInt() : recovery;
     if (grub && fresh.type == CRYPT_LUKS2) {
         const auto *defaults = crypt_get_pbkdf_type_params(CRYPT_KDF_PBKDF2);
         if (!defaults || crypt_set_pbkdf_type(fresh.cd, defaults) < 0)
@@ -404,6 +560,39 @@ static QString applyCredential(const Luks::Volume &v, const QString &directory, 
     const auto uncertain = [&] {
         return i18n("The change could not be confirmed. Keep the volume open. Verify the slots before restarting. An administrator can check the protected backup in %1.", work.path());
     };
+    if (setup || forget) {
+        if (!stillCurrent()) {
+            work.setAutoRemove(true);
+            return stale();
+        }
+        const auto failure = i18n("Could not confirm the TPM change. Check the unlock methods before retrying. An administrator can check the protected backup in %1.", work.path());
+        if (setup) {
+            if (!enroll(v, keys))
+                return failure;
+        } else {
+            if (crypt_keyslot_destroy(fresh.cd, fresh.tpm[recovery].slot) < 0
+                || crypt_token_json_set(fresh.cd, recovery, nullptr) < 0)
+                return failure;
+        }
+        Header check{repaired};
+        if (!check.load(v) || check.usable != old.usable || check.check(slot, keys.current) != slot
+            || check.unknownTokens != old.unknownTokens || !stillCurrent())
+            return failure;
+        if (setup) {
+            if (check.tpm.size() != 1 || !check.tpm.first().standard || !check.tpm.first().dedicated
+                || check.tpm.first().pin != bool(*keys.replacement) || !old.inactive.contains(QString::number(check.tpm.first().slot))
+                || activate(check.cd, nullptr, check.tpm.firstKey(), keys.replacement) != check.tpm.first().slot)
+                return failure;
+        } else if (check.tpm.contains(recovery) || !check.inactive.contains(QString::number(old.tpm[recovery].slot))
+                   || check.tpm.size() != old.tpm.size() - 1) {
+            return failure;
+        }
+        success = true;
+        auto message = setup ? i18n("TPM unlock and recovery passphrase verified.") : i18n("TPM unlock removed. Recovery passphrase verified.");
+        if (!work.remove())
+            message += "\n" + i18n("The change succeeded. Ask an administrator to secure the old header in %1.", work.path());
+        return message;
+    }
     auto expected = old.usable;
     if (add) {
         if (crypt_keyslot_add_by_passphrase(fresh.cd, next, keys.current, strlen(keys.current),
