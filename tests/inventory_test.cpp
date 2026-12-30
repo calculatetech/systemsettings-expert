@@ -5,6 +5,7 @@
 #include <KPluginMetaData>
 #include <KQuickConfigModule>
 #include <KQuickConfigModuleLoader>
+#include <QAccessible>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -55,20 +56,20 @@ class InventoryTest : public QObject
     KQuickConfigModule *vm, *hib, *disk, *tpm;
     QStringList memory, sleep, volumes, hardware;
 
-    QList<QQuickItem *> cards(QQuickItem *item)
+    QList<QQuickItem *> cards(QQuickItem *item, const QString &name = "encryptedVolume")
     {
         QList<QQuickItem *> found;
-        if (item->objectName() == "encryptedVolume")
+        if (item->objectName() == name)
             found << item;
         for (auto child : item->childItems())
-            found << cards(child);
+            found << cards(child, name);
         return found;
     }
 
-    void refresh(bool expand = true)
+    void refresh(bool expand = true, KQuickConfigModule *module = nullptr)
     {
         QSignalSpy changed(&Inventory::instance(), &Inventory::changed);
-        QVERIFY(QMetaObject::invokeMethod(hib, "refresh"));
+        QVERIFY(QMetaObject::invokeMethod(module ? module : hib, "refresh"));
         QTRY_VERIFY_WITH_TIMEOUT(changed.count() >= 2 && !Inventory::instance().busy(), 5000);
         memory = labels(vm->mainUi());
         sleep = labels(hib->mainUi());
@@ -1973,6 +1974,154 @@ private Q_SLOTS:
         QVERIFY(expanded.contains("Cannot identify a unique device. Check the UUID and refresh."));
     }
 
+    void tpmEvidence()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto &e = source.data;
+        auto write = [&](const QString &path, const QByteArray &bytes) {
+            QFile file(root.path() + path);
+            QVERIFY(QDir().mkpath(QFileInfo(file).path()));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(bytes), bytes.size());
+        };
+        auto read = [&] {
+            Probe::readBootFlags(e, root.path());
+            Probe::readTpms(e, root.path());
+            refresh(false, tpm);
+        };
+        const QString chips = "/sys/class/tpm", chip = chips + "/tpm0/";
+        const QString log = "/sys/kernel/security/tpm0/binary_bios_measurements";
+        const QString flags = "/sys/firmware/efi/efivars/", suffix = "-8be4df61-93ca-11d2-aa0d-00e098032b8c";
+        const auto secure = flags + "SecureBoot" + suffix, setup = flags + "SetupMode" + suffix;
+        read();
+        QVERIFY(hardware.contains("TPM status unknown") && !hardware.contains("No TPM detected"));
+        QVERIFY(QDir().mkpath(root.path() + chips));
+        read();
+        QVERIFY(hardware.contains("No TPM detected") && hardware.contains("Unknown"));
+        write(chip + "tpm_version_major", "2");
+        write("/dev/tpmrm0", "");
+        write(secure, "abcd\1");
+        write(setup, QByteArray(5, 0));
+        read();
+        QVERIFY(hardware.contains("Enabled") && hardware.contains("Unavailable"));
+        QVERIFY(hardware.contains("The TPM check failed. Try refreshing the page."));
+        QVERIFY(hardware.contains("TPM 2.0 detected") && !hardware.contains("TPM 2.0 is responding"));
+        QVERIFY(!hardware.contains("/dev/tpmrm0") && !hardware.contains("Show registers"));
+        const auto card = [&] { return cards(tpm->mainUi(), "tpmDevice").first(); };
+        card()->setProperty("expanded", true);
+        QVERIFY(labels(card()).contains("None reported") && !labels(card()).contains("Show registers"));
+        write(secure, QByteArray(5, 0));
+        QVERIFY(QFile::remove(root.path() + setup));
+        read();
+        QVERIFY(hardware.contains("Disabled") && hardware.contains("Unavailable"));
+        QVERIFY(QFile::remove(root.path() + secure));
+        write(setup, "abcd\1");
+        read();
+        QVERIFY(hardware.contains("Disabled") && hardware.contains("Unavailable"));
+        write(secure, QByteArray(5, 0));
+        write(setup, QByteArray(5, 0));
+        write(log, "");
+        read();
+        QVERIFY(hardware.contains("Disabled") && hardware.contains("Empty"));
+        if (geteuid() != 0) {
+            for (const auto &path : {secure, log, QString("/dev/tpmrm0")})
+                QVERIFY(QFile::setPermissions(root.path() + path, {}));
+            read();
+            QCOMPARE(hardware.count("Permission denied"), 2);
+            auto *action = tpm->mainUi()->findChild<QObject *>("checkAsAdministrator");
+            QVERIFY(action && action->property("enabled").toBool());
+            QVERIFY(hardware.contains("TPM and boot log"));
+            QVERIFY(hardware.contains("Choose Check as Administrator to read protected information."));
+            write(setup, "abcd\1");
+            read();
+            QVERIFY(hardware.contains("Disabled"));
+            for (const auto &path : {secure, log, QString("/dev/tpmrm0")})
+                QVERIFY(QFile::setPermissions(root.path() + path, QFile::ReadOwner | QFile::WriteOwner));
+        }
+        write(log, "SENTINEL");
+        read();
+        QVERIFY(hardware.contains("Disabled") && hardware.contains("Available"));
+        if (geteuid() != 0) {
+            write(chip + "pcr-sha256/2", QByteArray(64, 'C'));
+            QVERIFY(QFile::setPermissions(root.path() + chip + "pcr-sha256/2", {}));
+        }
+        write(chip + "pcr-sha256/0", QByteArray(64, '0'));
+        write(chip + "pcr-sha256/1", QByteArray(64, '0'));
+        write(chip + "pcr-sha256/11", QByteArray(64, 'B'));
+        write(chip + "pcr-sha256/7", "invalid");
+        write(chip + "pcr-sha1/0", QByteArray(40, 'a'));
+        write(chips + "/tpm1/tpm_version_major", "1");
+        read();
+        QCOMPARE(e.tpms.size(), 2);
+        QVERIFY(hardware.contains("Disabled") && hardware.contains("Available"));
+        e.tpms[0].responding = true;
+        e.tpms[0].manufacturer = "ABC";
+        e.tpms[0].firmware = "0x0123456789ABCDEF";
+        refresh(false, tpm);
+        QVERIFY(hardware.contains("TPM 2.0 is responding (/dev/tpmrm0)") && !hardware.contains("ABC"));
+        const auto devices = cards(tpm->mainUi(), "tpmDevice");
+        QCOMPARE(devices.size(), 2);
+        auto *first = devices.first();
+        auto *show = first->findChild<QQuickItem *>("showDetails");
+        auto *pcr = first->findChild<QQuickItem *>("showRegisters");
+        QVERIFY(show && pcr);
+        QVERIFY(!tpm->property("editable").toBool() && !tpm->buttons());
+        const QString summary = "TPM 2.0 is responding (/dev/tpmrm0)";
+        const auto accessible = [](QQuickItem *button) {
+            auto *interface = QAccessible::queryAccessibleInterface(button);
+            return interface ? interface->text(QAccessible::Name) : QString();
+        };
+        QCOMPARE(accessible(show), "Show details " + summary);
+        QVERIFY(labels(devices.last()).contains("The response check requires TPM 2.0."));
+        QVERIFY(QMetaObject::invokeMethod(show, "click"));
+        QVERIFY(labels(first).contains(summary) && labels(first).contains("Available"));
+        QCOMPARE(accessible(pcr), "Show registers " + summary);
+        QVERIFY(labels(first).contains("ABC") && labels(first).contains(e.tpms[0].firmware));
+        QVERIFY(!labels(first).contains("SHA256 PCR 0") && pcr->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(pcr, "click"));
+        const auto text = labels(first);
+        QVERIFY(text.contains(summary) && text.contains("Available"));
+        if (geteuid() != 0)
+            QCOMPARE(text.value(text.indexOf("SHA256 PCR 2") + 1), "Permission denied");
+        QCOMPARE(text.count(QString(64, '0')), 2);
+        for (const auto &id : {"SHA256 PCR 0", "SHA256 PCR 1", "SHA256 PCR 7", "SHA256 PCR 11", "SHA1 PCR 0"})
+            QCOMPARE(text.count(id), 1);
+        QCOMPARE(text.value(text.indexOf("SHA256 PCR 7") + 1), "Unknown");
+        QCOMPARE(text.value(text.indexOf("SHA256 PCR 11") + 1), QString(64, 'B'));
+        QCOMPARE(text.value(text.indexOf("SHA1 PCR 0") + 1), QString(40, 'a'));
+        QVERIFY(!text.join(' ').contains("SENTINEL"));
+        for (auto *item : first->findChildren<QQuickItem *>())
+            QVERIFY(!item->isVisible() || item->property("text") != "Manage encryption…");
+        QVERIFY(QMetaObject::invokeMethod(pcr, "click"));
+        QVERIFY(!labels(first).contains("SHA256 PCR 0") && labels(first).contains("ABC"));
+        QVERIFY(QMetaObject::invokeMethod(pcr, "click"));
+        QVERIFY(!labels(devices.last()).contains("Device"));
+        devices.last()->setProperty("expanded", true);
+        QVERIFY(!devices.last()->findChild<QQuickItem *>("showRegisters")->isVisible());
+        QVERIFY(labels(devices.last()).contains("1") && labels(first).contains("2"));
+        QVERIFY(labels(devices.last()).contains("/dev/tpm1") && !labels(devices.last()).contains("ABC"));
+        QVERIFY(QMetaObject::invokeMethod(show, "click"));
+        QVERIFY(!labels(first).contains("ABC") && !labels(first).contains("SHA256 PCR 11"));
+        QVERIFY(QMetaObject::invokeMethod(show, "click"));
+        QVERIFY(!labels(first).contains("SHA256 PCR 11"));
+        read();
+        QVERIFY(!hardware.contains("ABC") && !hardware.contains("Device"));
+        if (geteuid() != 0) {
+            QVERIFY(QFile::setPermissions(root.path() + chip, QFile::ExeOwner));
+            read();
+            card()->setProperty("expanded", true);
+            const auto fields = labels(card());
+            QCOMPARE(fields.value(fields.indexOf("PCR banks") + 1), "Permission denied");
+            QVERIFY(QFile::setPermissions(root.path() + chip, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+            QVERIFY(QFile::setPermissions(root.path() + chips, {}));
+            read();
+            QVERIFY(hardware.contains("TPM status unknown") && hardware.join(' ').contains("Permission denied"));
+            QVERIFY(!hardware.contains("No TPM detected"));
+            QVERIFY(QFile::setPermissions(root.path() + chips, QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        }
+    }
+
     void devices()
     {
         source.data.tpms << Tpm{"/dev/tpmrm0", {"2", {}}, "Device permissions allow access"};
@@ -2056,6 +2205,8 @@ private Q_SLOTS:
         refresh();
         QCOMPARE(field(volumes, "/dev/mapper/safe", "Encryption"), "LUKS mapping, persistent key configured. Early unlock status is unknown.");
         QVERIFY(field(volumes, "/dev/mapper/vg-swap", "Encryption").contains("key lifetime unknown"));
+        cards(tpm->mainUi(), "tpmDevice").first()->setProperty("expanded", true);
+        hardware = labels(tpm->mainUi());
         QVERIFY(hardware.contains("/dev/tpmrm0") && hardware.contains("2"));
         source.data.tpms.first().access = "Permission denied";
         refresh();

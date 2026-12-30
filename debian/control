@@ -2,7 +2,7 @@ Source: plasma-system-extensions
 Section: kde
 Priority: optional
 Maintainer: Plasma System Extensions contributors <maintainers@example.invalid>
-Build-Depends: debhelper-compat (= 13), systemd <!nocheck>, cryptsetup-bin <!nocheck>, libcryptsetup-dev, pkg-config, gettext, cmake, ninja-build, extra-cmake-modules,
+Build-Depends: debhelper-compat (= 13), systemd <!nocheck>, cryptsetup-bin <!nocheck>, libcryptsetup-dev, libtss2-dev, pkg-config, gettext, cmake, ninja-build, extra-cmake-modules,
  qt6-base-dev, qt6-declarative-dev, libkf6coreaddons-dev, libkf6kcmutils-dev,
  libkf6i18n-dev, libkirigami-dev, qml6-module-org-kde-kirigami,
  qml6-module-org-kde-kcmutils, qml6-module-qtquick-controls,
@@ -56,8 +56,8 @@ Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  systemsettings | libkf6kcmutils-bin
 Recommends: plasma-system-extensions-service (= ${binary:Version})
-Description: inspect TPM devices and access in Plasma
- Inspect TPM devices and access from a read-only System Settings page.
+Description: inspect TPM and boot measurements in Plasma
+ Check device response, Secure Boot, firmware logs and TPM registers.
 
 Package: plasma-system-extensions-service
 Architecture: any

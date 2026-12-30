@@ -2,12 +2,12 @@
     "KPlugin": {
         "Name": "Trusted Platform Module",
         "Icon": "security-high",
-        "Description": "Inspect TPM devices and access",
+        "Description": "Check TPM status and boot measurements",
         "Name[de]": "Trusted Platform Module",
-        "Description[de]": "TPM-Geräte und Zugriffsrechte anzeigen"
+        "Description[de]": "TPM-Status und Startmessungen prüfen"
     },
-    "X-KDE-Keywords": "TPM,TPM2,security,PIN,hardware,LUKS,firmware",
+    "X-KDE-Keywords": "TPM,TPM2,security,PCR,Secure Boot,measured boot,PIN,hardware,LUKS,firmware",
     "X-KDE-System-Settings-Parent-Category": "security-privacy",
     "X-KDE-Weight": 66,
-    "X-KDE-Keywords[de]": "TPM,TPM2,security,PIN,hardware,LUKS,firmware,Sicherheit,Zugriff"
+    "X-KDE-Keywords[de]": "TPM,TPM2,security,PCR,Secure Boot,measured boot,PIN,hardware,LUKS,firmware,Sicherheit,Zugriff"
 }

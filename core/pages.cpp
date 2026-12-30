@@ -784,16 +784,52 @@ QVariantList volumes(const Snapshot &s)
 QVariantList tpm(const Evidence &e, bool administrator)
 {
     QVariantList page;
-    if (!e.tpmError.isEmpty())
-        issues(page, {e.tpmError});
-    else if (e.tpms.isEmpty())
-        page << Section{i18n("No TPM detected"), "dialog-information"}.render();
+    const auto secure = e.secureBoot < 0 ? (e.secureBootDenied ? i18n("Permission denied") : unknown())
+                                        : e.secureBoot ? i18n("Enabled") : i18n("Disabled");
+    if (e.tpms.isEmpty()) {
+        Section status{e.tpmError.isEmpty() ? i18n("No TPM detected") : i18n("TPM status unknown"), "dialog-information"};
+        if (!e.tpmError.isEmpty())
+            status.add({}, e.tpmError);
+        status.add(i18n("Secure Boot"), secure);
+        page << status.render();
+    }
     for (const auto &device : e.tpms) {
-        Section section{device.path, "security-high"};
-        section.add(i18n("TPM major version"), reading(device.version));
-        section.add(administrator ? i18n("Administrator access") : i18n("Access"), device.access);
-        section.add({}, i18n("Device presence alone cannot prove boot integrity or readiness for enrollment."));
-        page << section.render();
+        const bool modern = device.version.text == "2";
+        QString title = modern ? (device.responding ? i18n("TPM 2.0 is responding") : i18n("TPM 2.0 detected"))
+                               : i18n("TPM detected");
+        if (e.tpms.size() > 1)
+            title = i18n("%1 (%2)", title, device.path);
+        Section status{title, "security-high"};
+        status.add(i18n("Secure Boot"), secure);
+        const bool restricted = device.accessDenied && device.logDenied;
+        status.add(restricted ? i18n("TPM and boot log") : i18n("Boot event log"), reading(device.log));
+        if (device.version.text == "1")
+            status.add({}, i18n("The response check requires TPM 2.0."));
+        if (!restricted && !device.responding && !device.access.isEmpty())
+            status.add(administrator ? i18n("Administrator access") : i18n("Access"), device.access);
+        if (!administrator && (device.accessDenied || device.logDenied || device.banksDenied || (e.secureBoot < 0 && e.secureBootDenied)))
+            status.add({}, i18n("Choose Check as Administrator to read protected information."));
+
+        Section details, registers;
+        details.add(i18n("Device"), device.path);
+        details.add(i18n("TPM major version"), reading(device.version));
+        details.add(i18n("Manufacturer ID"), device.manufacturer.isEmpty() ? unknown() : device.manufacturer);
+        details.add(i18n("Firmware version"), device.firmware.isEmpty() ? unknown() : device.firmware);
+        details.add(i18n("Linux driver"), device.driver.isEmpty() ? unknown() : device.driver);
+        details.add(i18n("PCR banks"), device.banksDenied ? i18n("Permission denied")
+            : device.banks.isEmpty() ? i18n("None reported") : device.banks.keys().join(", ").toUpper());
+        details.add({}, i18n("The boot log and register values alone cannot prove that this boot is trustworthy."));
+        for (auto bank = device.banks.cbegin(); bank != device.banks.cend(); ++bank) {
+            const auto name = bank.key().toUpper();
+            if (bank.value().isEmpty())
+                registers.add(name, unknown());
+            for (auto value = bank.value().cbegin(); value != bank.value().cend(); ++value)
+                registers.add(value.key() < 0 ? name : i18n("%1 PCR %2", name, value.key()), reading(value.value()));
+        }
+        auto item = status.render().toMap();
+        item.insert("details", details.rows);
+        item.insert("registers", registers.rows);
+        page << item;
     }
     return page;
 }

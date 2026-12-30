@@ -7,8 +7,9 @@
 - **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
 - **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
 - **Disk Encryption** shows where each encrypted drive is mounted. Make a recovery key, back up the LUKS header or set a data drive to unlock when Linux starts.
+- **Trusted Platform Module** shows whether Linux sees the security chip, whether Secure Boot is on and whether the boot event log is available.
 
-**0.5 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
+**0.6 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
 
@@ -33,6 +34,12 @@ On Debian 13 with GRUB and initramfs-tools, **Review repair** can verify a priva
 ## Check protected settings
 
 **Unknown** means the page needs more information. If you see **Permission denied**, choose **Check as Administrator…** in the toolbar or its overflow menu. The service reads all four pages once. The results show what the administrator can access. Choose **Refresh** to return to your own permissions. Saving changes still requires separate authorization.
+
+## Check the security chip
+
+Open **Security & Privacy → Trusted Platform Module**. If access is restricted, choose **Check as Administrator…**. A response confirms that the chip answered a read-only request. It cannot tell you whether the computer started with trusted software.
+
+**Show details** reveals the manufacturer ID, firmware version, Linux driver and measurement banks. **Show registers** reveals the individual measurements. This page cannot change the chip or enroll a drive.
 
 ## Manage an encrypted drive
 
@@ -63,11 +70,11 @@ Unlock the secondary ext4 drive first. Choose **Enable automatic mounting** and 
 | swap, zram | System → Virtual Memory | Which swap areas are active, how much they use and which should start at boot | `kcm-virtualmemory` |
 | resume, hibernate | System → Hibernation | Whether the resume device and file location agree with active swap | `kcm-hibernation` |
 | LUKS, disk | Security & Privacy → Disk Encryption | Passphrases, recovery and automatic mounting | `kcm-disk-encryption` |
-| TPM, PIN | Security & Privacy → Trusted Platform Module | Which TPM device Linux sees, its version and whether you can access it | `kcm-tpm` |
+| TPM, PIN | Security & Privacy → Trusted Platform Module | Device response, Secure Boot, boot log availability and register values | `kcm-tpm` |
 
 Press **F5** to refresh or **Page Up** and **Page Down** to scroll. The pages are available in English and German.
 
-## Try 0.5 without installing it
+## Try 0.6 without installing it
 
 On a Debian 13 Plasma desktop, run these commands from the repository root. Only the dependencies need administrator access.
 

@@ -1,8 +1,23 @@
-# Testing Plasma System Extensions 0.5
+# Testing Plasma System Extensions 0.6
 
 ## Build and test on Debian 13
 
-Follow the [build and launch instructions](../README.md#try-05-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+Follow the [build and launch instructions](../README.md#try-06-without-installing-it) in a disposable Plasma Wayland session. The tests load the four plugins offscreen and inspect their QML text with synthetic system data.
+
+## Inspect the TPM
+
+Run the focused checks as a regular user so the permission tests exercise restricted files.
+
+```sh
+ctest --test-dir build -R 'inventory_(tpmEvidence|empty|devices|inaccessible|disclosure)$' --output-on-failure
+```
+
+1. Open **Trusted Platform Module**. With no device, check for **No TPM detected**. A permission error must give a different result.
+2. With a TPM 2.0 device, choose **Check as Administrator…**. Compare **Show details** with `tpm2_getcap -T device:/dev/tpmrm0 properties-fixed` from tpm2-tools. Use the device path on the page. The firmware value combines the two raw version words.
+3. Choose **Show registers**. Compare SHA256 PCR 7 with `cat /sys/class/tpm/tpm0/pcr-sha256/7` for the first device. Close and reopen details. The register values stay hidden until you request them again.
+4. Choose **Refresh**. Check that the page shows the current permissions and values for your account.
+
+The [Linux TPM interface](https://github.com/torvalds/linux/blob/v6.12/drivers/char/tpm/tpm-sysfs.c) exposes measurement registers by bank. A readable, nonempty firmware event log counts as available. The page does not replay the log or verify the measurements. See the [Linux PCR registry](https://uapi-group.org/specifications/specs/linux_tpm_pcr_registry/) for common uses.
 
 ## Install local packages
 
@@ -15,20 +30,20 @@ dpkg-buildpackage -us -uc -b
 As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
 
 ```sh
-apt-get install --no-install-recommends ../plasma-system-extensions-common_0.5.0_*.deb ../kcm-virtualmemory_0.5.0_*.deb
+apt-get install --no-install-recommends ../plasma-system-extensions-common_0.6.0_*.deb ../kcm-virtualmemory_0.6.0_*.deb
 ```
 
 For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
 
 ```sh
-apt-get install ../plasma-system-extensions-service_0.5.0_*.deb
+apt-get install ../plasma-system-extensions-service_0.6.0_*.deb
 ```
 
 For all four pages and the service, install the metapackage and its local dependencies together.
 
 ```sh
-apt-get install ../plasma-system-extensions-common_0.5.0_*.deb ../plasma-system-extensions_0.5.0_*.deb ../plasma-system-extensions-service_0.5.0_*.deb \
-  ../kcm-virtualmemory_0.5.0_*.deb ../kcm-hibernation_0.5.0_*.deb ../kcm-disk-encryption_0.5.0_*.deb ../kcm-tpm_0.5.0_*.deb
+apt-get install ../plasma-system-extensions-common_0.6.0_*.deb ../plasma-system-extensions_0.6.0_*.deb ../plasma-system-extensions-service_0.6.0_*.deb \
+  ../kcm-virtualmemory_0.6.0_*.deb ../kcm-hibernation_0.6.0_*.deb ../kcm-disk-encryption_0.6.0_*.deb ../kcm-tpm_0.6.0_*.deb
 ```
 
 Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.
@@ -233,4 +248,4 @@ An unmatched apostrophe can make a resume argument look like part of a credentia
 
 The [kernel describes resume offsets in pages](https://docs.kernel.org/power/swsusp-and-swap-files.html). The backend checks the first [FIEMAP extent](https://docs.kernel.org/filesystems/fiemap.html) on ext4 and uses [Btrfs-specific mapping](https://btrfs.readthedocs.io/en/latest/Swapfile.html) on Btrfs. Never infer an offset from a reused path.
 
-Disk Encryption reports visible metadata and mapping relationships. TPM access reflects device permissions only. The TPM checks did not verify early unlock, TPM commands, measured boot or sleep on physical hardware. Full Kubuntu installation, bootloader variants and physical hardware remain untested.
+Disk Encryption reports visible metadata and mapping relationships. The 0.6 tests used a disposable Debian guest with and without a virtual TPM. The tests used a substitute for the authorization prompt. They did not test physical TPM commands, early unlock or sleep on hardware. Full Kubuntu installation, bootloader variants and physical hardware remain untested.

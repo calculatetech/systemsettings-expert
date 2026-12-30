@@ -14,6 +14,8 @@
 #include <QProcess>
 #include <QStorageInfo>
 #include <QRegularExpression>
+#include <tss2/tss2_sys.h>
+#include <tss2/tss2_tcti_device.h>
 #include <fcntl.h>
 #include <linux/btrfs.h>
 #include <linux/fiemap.h>
@@ -137,23 +139,143 @@ void swapUnits(Evidence &e)
     }
 }
 
-void tpmDevices(Evidence &e)
+void identify(Tpm &device)
 {
-    QDir dir("/sys/class/tpm");
-    if (!dir.exists() || !dir.isReadable()) {
+    size_t size = 0;
+    const auto path = QFile::encodeName(device.path);
+    if (Tss2_Tcti_Device_Init(nullptr, &size, path.constData()) != TSS2_RC_SUCCESS)
+        return;
+    QByteArray transport(size, Qt::Uninitialized);
+    auto *tcti = reinterpret_cast<TSS2_TCTI_CONTEXT *>(transport.data());
+    if (Tss2_Tcti_Device_Init(tcti, &size, path.constData()) != TSS2_RC_SUCCESS)
+        return;
+
+    QByteArray context(Tss2_Sys_GetContextSize(0), Qt::Uninitialized);
+    auto *sys = reinterpret_cast<TSS2_SYS_CONTEXT *>(context.data());
+    TSS2_ABI_VERSION abi = TSS2_ABI_VERSION_CURRENT;
+    TPMS_CAPABILITY_DATA data{};
+    TPMI_YES_NO more{};
+    if (Tss2_Sys_Initialize(sys, context.size(), tcti, &abi) == TSS2_RC_SUCCESS) {
+        device.responding = Tss2_Sys_GetCapability(sys, nullptr, TPM2_CAP_TPM_PROPERTIES, TPM2_PT_MANUFACTURER,
+            TPM2_PT_FIRMWARE_VERSION_2 - TPM2_PT_MANUFACTURER + 1, &more, &data, nullptr) == TSS2_RC_SUCCESS
+            && data.capability == TPM2_CAP_TPM_PROPERTIES && data.data.tpmProperties.count;
+        Tss2_Sys_Finalize(sys);
+    }
+    Tss2_Tcti_Finalize(tcti);
+    if (!device.responding)
+        return;
+    QString high, low;
+    const auto &properties = data.data.tpmProperties;
+    for (quint32 i = 0; i < properties.count; ++i) {
+        const auto [id, value] = properties.tpmProperty[i];
+        const auto hex = QStringLiteral("%1").arg(value, 8, 16, QChar('0')).toUpper();
+        if (id == TPM2_PT_MANUFACTURER) {
+            auto name = QByteArray::fromHex(hex.toLatin1());
+            while (name.endsWith('\0'))
+                name.chop(1);
+            device.manufacturer = QString::fromLatin1(name).trimmed();
+            if (!QRegularExpression("^[ -~]+$").match(device.manufacturer).hasMatch())
+                device.manufacturer = "0x" + hex;
+        } else if (id == TPM2_PT_FIRMWARE_VERSION_1) {
+            high = hex;
+        } else if (id == TPM2_PT_FIRMWARE_VERSION_2) {
+            low = hex;
+        }
+    }
+    if (!high.isEmpty() && !low.isEmpty())
+        device.firmware = "0x" + high + low;
+}
+}
+
+void Probe::readTpms(Evidence &e, const QString &root)
+{
+    e.tpms.clear();
+    e.tpmError.clear();
+    QDir dir(root + "/sys/class/tpm");
+    if (!dir.exists() || !dir.isReadable() || !QFileInfo(dir.path()).isExecutable()) {
         e.tpmError = dir.exists() ? i18n("Permission denied for %1", dir.path()) : i18n("TPM information is unavailable in sysfs.");
         return;
     }
     for (const auto &name : dir.entryList({"tpm[0-9]*"}, QDir::Dirs)) {
-        QString path = "/dev/" + name;
+        if (!QRegularExpression("^tpm[0-9]+$").match(name).hasMatch())
+            continue;
+        const QDir chip(dir.filePath(name));
+        Tpm device;
         const QString managed = "/dev/tpmrm" + name.mid(3);
-        if (QFile::exists(managed))
-            path = managed;
-        const QString access = ::access(QFile::encodeName(path), R_OK | W_OK) == 0
-            ? i18n("Device permissions allow access") : failure(errno);
-        e.tpms << Tpm{path, readFile(dir.filePath(name + "/tpm_version_major")), access};
+        device.path = QFile::exists(root + managed) ? managed : "/dev/" + name;
+        device.version = readFile(chip.filePath("tpm_version_major"));
+        device.driver = QFileInfo(QFileInfo(chip.filePath("device/driver")).symLinkTarget()).fileName();
+        if (::access(QFile::encodeName(root + device.path), R_OK | W_OK) != 0) {
+            device.accessDenied = errno == EACCES || errno == EPERM;
+            device.access = failure(errno);
+        } else {
+            device.access = i18n("Device permissions allow access");
+            if (device.version.text == "2" && root.isEmpty())
+                identify(device);
+            if (device.version.text == "2" && !device.responding)
+                device.access = i18n("The TPM check failed. Try refreshing the page.");
+        }
+
+        QFile log(root + "/sys/kernel/security/" + name + "/binary_bios_measurements");
+        if (!log.open(QIODevice::ReadOnly)) {
+            device.logDenied = errno == EACCES || errno == EPERM || log.error() == QFileDevice::PermissionsError;
+            device.log.error = device.logDenied ? i18n("Permission denied") : failure(errno);
+        } else {
+            char byte;
+            const auto count = log.read(&byte, 1);
+            device.log.text = count == 1 ? i18n("Available") : count == 0 ? i18n("Empty") : i18n("Read failed");
+        }
+
+        if (!chip.isReadable() || !QFileInfo(chip.path()).isExecutable()) {
+            device.banksDenied = true;
+            e.tpms.append(device);
+            continue;
+        }
+        static const QMap<QString, int> sizes{{"sha1", 40}, {"sha256", 64}, {"sha384", 96}, {"sha512", 128}, {"sm3", 64}};
+        for (const auto &folder : chip.entryList({"pcr-*"}, QDir::Dirs)) {
+            const auto bank = folder.mid(4);
+            const QDir registers(chip.filePath(folder));
+            auto &values = device.banks[bank];
+            if (!registers.isReadable() || !QFileInfo(registers.path()).isExecutable()) {
+                values[-1].error = i18n("Permission denied");
+                continue;
+            }
+            for (const auto &entry : registers.entryList(QDir::Files)) {
+                bool ok;
+                const auto index = entry.toInt(&ok);
+                if (!ok || index < 0 || entry != QString::number(index))
+                    continue;
+                auto value = readFile(registers.filePath(entry));
+                if (value.error.isEmpty() && (value.text.size() != sizes.value(bank)
+                    || !QRegularExpression("^[a-fA-F0-9]+$").match(value.text).hasMatch()))
+                    value = {{}, i18n("Unknown")};
+                values[index] = value;
+            }
+        }
+        e.tpms.append(device);
     }
 }
+
+void Probe::readBootFlags(Evidence &e, const QString &root)
+{
+    e.secureBoot = -1;
+    e.secureBootDenied = false;
+    // efivarfs prefixes each value with four bytes of variable attributes.
+    const auto flag = [&](const QString &name) {
+        QFile file(root + "/sys/firmware/efi/efivars/" + name + "-8be4df61-93ca-11d2-aa0d-00e098032b8c");
+        if (!file.open(QIODevice::ReadOnly)) {
+            e.secureBootDenied |= errno == EACCES || errno == EPERM || file.error() == QFileDevice::PermissionsError;
+            return -1;
+        }
+        const auto data = file.read(6);
+        return data.size() == 5 && (data[4] == 0 || data[4] == 1) ? int(data[4]) : -1;
+    };
+    const int secure = flag("SecureBoot");
+    const int setup = flag("SetupMode");
+    if (secure == 0 || setup == 1)
+        e.secureBoot = 0;
+    else if (secure == 1 && setup == 0)
+        e.secureBoot = 1;
 }
 
 QString btrfsIssue(const QString &path)
@@ -205,20 +327,7 @@ Evidence Probe::collect() const
     e.resume = readFile("/sys/power/resume");
     e.offset = readFile("/sys/power/resume_offset");
     e.states = readFile("/sys/power/state");
-    // efivarfs prefixes each value with four bytes of variable attributes.
-    const auto flag = [](const QString &name) {
-        QFile file("/sys/firmware/efi/efivars/" + name + "-8be4df61-93ca-11d2-aa0d-00e098032b8c");
-        if (!file.open(QIODevice::ReadOnly))
-            return -1;
-        const auto data = file.read(6);
-        return data.size() == 5 && (data[4] == 0 || data[4] == 1) ? int(data[4]) : -1;
-    };
-    const int secure = flag("SecureBoot");
-    const int setup = flag("SetupMode");
-    if (secure == 0 || setup == 1)
-        e.secureBoot = 0;
-    else if (secure == 1 && setup == 0)
-        e.secureBoot = 1;
+    readBootFlags(e);
     e.lockdown = readFile("/sys/kernel/security/lockdown");
     auto managedFile = [&](const QString &path) {
         const auto input = readFile(path, true);
@@ -295,7 +404,8 @@ Evidence Probe::collect() const
         static const QRegularExpression enabled(R"((?:^|\s)systemd\.zram(?:=(?:1|yes|true|on))?(?:\s|$))");
         e.zramManaged = !config.error.isEmpty() || config.text.contains(section) || e.commandLine.text.contains(enabled);
     }
-    tpmDevices(e);
+    if (purpose == Display)
+        readTpms(e);
     const auto query = QDBusMessage::createMethodCall("org.freedesktop.login1", "/org/freedesktop/login1",
                                                       "org.freedesktop.login1.Manager", "CanHibernate");
     QDBusReply<QString> reply = QDBusConnection::systemBus().call(query, QDBus::Block, 2000);

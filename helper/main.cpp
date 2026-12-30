@@ -443,7 +443,7 @@ public Q_SLOTS:
         if (!allowed("inspect"))
             return {};
         Snapshot snapshot;
-        scan(snapshot, Probe());
+        scan(snapshot, Probe{Probe::Display});
         // Only the presentation model crosses the bus. Evidence includes private configuration.
         QJsonObject view;
         const auto pages = makePages(snapshot, true);

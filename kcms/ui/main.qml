@@ -118,7 +118,7 @@ KCM.SimpleKCM {
             delegate: ColumnLayout {
                 id: group
                 property alias expanded: details.checked
-                objectName: group.modelData.details ? "encryptedVolume" : ""
+                objectName: group.modelData.registers ? "tpmDevice" : group.modelData.details ? "encryptedVolume" : ""
                 required property var modelData
                 required property int index
                 Layout.fillWidth: true
@@ -164,7 +164,9 @@ KCM.SimpleKCM {
                     }
                     Controls.ToolButton {
                         id: details
+                        objectName: "showDetails"
                         checkable: true
+                        onToggled: if (!checked) registers.checked = false
                         text: checked ? i18nd("plasma-system-extensions", "Hide details") : i18nd("plasma-system-extensions", "Show details")
                         icon.name: checked ? "arrow-down" : "arrow-right"
                         Accessible.name: text + " " + group.modelData.title
@@ -174,7 +176,25 @@ KCM.SimpleKCM {
                     model: details.checked ? group.modelData.details : []
                     delegate: Field {}
                 }
-
+                Controls.ToolButton {
+                    id: registers
+                    objectName: "showRegisters"
+                    visible: details.checked && !!group.modelData.registers?.length
+                    checkable: true
+                    icon.name: checked ? "arrow-down" : "arrow-right"
+                    text: checked ? i18nd("plasma-system-extensions", "Hide registers") : i18nd("plasma-system-extensions", "Show registers")
+                    Accessible.name: text + " " + group.modelData.title
+                }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    visible: registers.visible && registers.checked
+                    wrapMode: Text.Wrap
+                    text: i18nd("plasma-system-extensions", "Platform configuration registers (PCRs) record measurements during startup. Firmware and software updates can change them. PCR 7 usually reflects the Secure Boot policy.")
+                }
+                Repeater {
+                    model: registers.visible && registers.checked ? group.modelData.registers : []
+                    delegate: Field {}
+                }
             }
         }
     }

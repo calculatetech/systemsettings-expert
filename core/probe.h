@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QList>
+#include <QMap>
 #include <QString>
 
 struct Reading {
@@ -20,7 +21,11 @@ struct Unit {
 struct Tpm {
     QString path;
     Reading version;
-    QString access;
+    QString access, driver, manufacturer, firmware;
+    bool responding = false;
+    Reading log;
+    QMap<QString, QMap<int, Reading>> banks;
+    bool accessDenied = false, logDenied = false, banksDenied = false;
 };
 
 struct Evidence {
@@ -28,6 +33,7 @@ struct Evidence {
     Reading resume, offset, states, logind;
     Reading lockdown;
     int secureBoot = -1;
+    bool secureBootDenied = false;
     Reading grub, kernelCmdline;
     QList<Unit> units;
     QStringList unitErrors;
@@ -54,9 +60,15 @@ QString btrfsIssue(const QString &path);
 class Probe
 {
 public:
+    enum Purpose { Storage, Display };
+    explicit Probe(Purpose purpose = Storage) : purpose(purpose) {}
+    static void readTpms(Evidence &e, const QString &root = {});
+    static void readBootFlags(Evidence &e, const QString &root = {});
     virtual ~Probe() = default;
     static Evidence activity();
     static int delayMinutes(const QString &duration);
     virtual Evidence collect() const;
     virtual Mapping mapFile(const QString &path) const;
+private:
+    Purpose purpose;
 };

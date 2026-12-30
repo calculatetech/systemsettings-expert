@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 msgid ""
 msgstr ""
-"Project-Id-Version: plasma-system-extensions 0.5.0\n"
+"Project-Id-Version: plasma-system-extensions 0.6.0\n"
 "Report-Msgid-Bugs-To: \n"
 "POT-Creation-Date: 2026-12-30 01:05-0500\n"
 "PO-Revision-Date: 2026-12-28 18:00+0000\n"
@@ -378,9 +378,6 @@ msgstr "TPM-Hauptversion"
 
 msgid "Access"
 msgstr "Zugriff"
-
-msgid "Device presence alone cannot prove boot integrity or readiness for enrollment."
-msgstr "Das Vorhandensein eines Geräts allein belegt weder die Integrität des Startvorgangs noch die Bereitschaft zur Einrichtung."
 
 msgid "Unavailable"
 msgstr "Nicht verfügbar"
@@ -1290,3 +1287,66 @@ msgstr "Prüfen Sie %1. Der Startschlüssel muss eine private Datei mit 39 Byte 
 
 msgid "Verify and reuse the existing startup key? This keeps your current keys and uses no additional slot."
 msgstr "Den vorhandenen Startschlüssel prüfen und wiederverwenden? Ihre Schlüssel bleiben erhalten und es wird kein weiterer Schlüsselplatz belegt."
+
+msgid "TPM status unknown"
+msgstr "TPM-Status unbekannt"
+
+msgid "TPM 2.0 is responding"
+msgstr "TPM 2.0 antwortet"
+
+msgid "TPM 2.0 detected"
+msgstr "TPM 2.0 erkannt"
+
+msgid "TPM detected"
+msgstr "TPM erkannt"
+
+msgid "%1 (%2)"
+msgstr "%1 (%2)"
+
+msgid "TPM and boot log"
+msgstr "TPM und Startprotokoll"
+
+msgid "Boot event log"
+msgstr "Startprotokoll"
+
+msgid "The response check requires TPM 2.0."
+msgstr "Die Funktionsprüfung erfordert TPM 2.0."
+
+msgid "Choose Check as Administrator to read protected information."
+msgstr "Wählen Sie „Mit Administratorrechten prüfen“, um geschützte Informationen zu lesen."
+
+msgid "Manufacturer ID"
+msgstr "Herstellerkennung"
+
+msgid "Firmware version"
+msgstr "Firmware-Version"
+
+msgid "Linux driver"
+msgstr "Linux-Treiber"
+
+msgid "PCR banks"
+msgstr "PCR-Bänke"
+
+msgid "The boot log and register values alone cannot prove that this boot is trustworthy."
+msgstr "Das Startprotokoll und die Registerwerte allein belegen keinen vertrauenswürdigen Start."
+
+msgid "%1 PCR %2"
+msgstr "%1 PCR %2"
+
+msgid "The TPM check failed. Try refreshing the page."
+msgstr "Die TPM-Prüfung ist fehlgeschlagen. Aktualisieren Sie die Seite."
+
+msgid "Available"
+msgstr "Verfügbar"
+
+msgid "Empty"
+msgstr "Leer"
+
+msgid "Show registers"
+msgstr "Register anzeigen"
+
+msgid "Hide registers"
+msgstr "Register ausblenden"
+
+msgid "Platform configuration registers (PCRs) record measurements during startup. Firmware and software updates can change them. PCR 7 usually reflects the Secure Boot policy."
+msgstr "Plattformkonfigurationsregister (PCRs) zeichnen Messwerte beim Start auf. Firmware- und Softwareaktualisierungen können die Werte ändern. PCR 7 bildet in der Regel die Richtlinie für Secure Boot ab."

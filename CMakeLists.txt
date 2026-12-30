@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(plasma-system-extensions VERSION 0.5.0 LANGUAGES CXX)
+project(plasma-system-extensions VERSION 0.6.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -23,6 +23,8 @@ set_target_properties(psecore PROPERTIES SOVERSION 0)
 install(TARGETS psecore LIBRARY DESTINATION ${KDE_INSTALL_LIBDIR} NAMELINK_SKIP)
 
 find_package(PkgConfig REQUIRED)
+pkg_check_modules(TPM REQUIRED IMPORTED_TARGET tss2-sys tss2-tcti-device)
+target_link_libraries(psecore PRIVATE PkgConfig::TPM)
 pkg_check_modules(CRYPTSETUP REQUIRED IMPORTED_TARGET libcryptsetup)
 add_library(psecredentials STATIC helper/luks.cpp)
 target_include_directories(psecredentials PUBLIC core helper)

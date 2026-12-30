@@ -645,7 +645,7 @@ Swap &Snapshot::area(const QString &spec)
 
 Inventory &Inventory::instance(const Probe *source)
 {
-    static const Probe system;
+    static const Probe system{Probe::Display};
     static Inventory instance(source ? *source : system);
     return instance;
 }

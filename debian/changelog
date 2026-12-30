@@ -1,3 +1,9 @@
+plasma-system-extensions (0.6.0) UNRELEASED; urgency=medium
+
+  * Show TPM status, boot evidence and register values on demand.
+
+ -- Plasma System Extensions contributors <maintainers@example.invalid>  Wed, 30 Dec 2026 03:35:00 -0500
+
 plasma-system-extensions (0.5.0) UNRELEASED; urgency=medium
 
   * Group encrypted volumes and add recovery keys, header backups and optional secondary mounts.
