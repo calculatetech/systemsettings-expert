@@ -818,6 +818,8 @@ QVariantList volumes(const Snapshot &s)
             item.insert("driveUnlock", true);
             if (root && s.evidence.hasStartupResume())
                 item.insert("unlockBlock", i18n("The current hibernation settings prevent TPM unlock of the system drive at startup."));
+            else if (!root && !mappings.isEmpty())
+                item.insert("unlockBlock", i18n("TPM unlock requires a locked data drive. After locking the drive, refresh this page."));
             item.insert("location", !mounts.isEmpty() ? mounts.join(", ") : labels.isEmpty() ? i18n("Not mounted") : labels.join(", "));
             if (!root && mappings.isEmpty())
                 item.insert("securityKey", true);
@@ -1041,14 +1043,18 @@ Pages makePages(Snapshot &s, bool administrator)
     pages["tpm"] = tpm(s.evidence, administrator);
     Section unlock{i18n("Drive unlock"), "drive-encrypted"};
     QVariantList drives;
+    QStringList reasons;
     for (const auto &volume : pages["diskencryption"]) {
         const auto drive = volume.toMap();
         if (drive.value("driveUnlock").toBool())
             drives << volume;
-        if (drive.contains("unlockBlock") && unlock.rows.isEmpty())
-            unlock.add({}, drive["unlockBlock"].toString());
+        if (drive.contains("unlockBlock"))
+            reasons << drive["unlockBlock"].toString();
     }
     if (!drives.isEmpty()) {
+        reasons.removeDuplicates();
+        for (const auto &reason : reasons)
+            unlock.add({}, reason);
         auto section = unlock.render().toMap();
         section.insert("drives", drives);
         pages["tpm"] << section;

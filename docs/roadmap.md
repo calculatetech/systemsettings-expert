@@ -26,6 +26,7 @@ No task is declined.
 
 ## Completed
 
+- ✅ **PSE-014 · Show when a data drive is already unlocked.** Disable TPM unlock for open data drives on both pages. Keep their mount points and encryption controls visible.
 - ✅ **PSE-013 · Keep encryption management open.** Reuse administrator approval for related actions, refresh the drive after each operation and explain when hibernation blocks TPM startup unlock.
 - ✅ **PSE-012 · Make encryption easier to manage.** Choose Recovery, Passphrase or Backup in Manage Encryption. Open help for each section to see what changes and when to use it.
 - ✅ **PSE-011 · Simplify storage settings and keep zswap preferences across restarts.** Compare swap methods, edit a new swap file and [set zswap now or at startup](testing.md#test-zswap-at-startup). See hibernation availability at a glance and find each TPM unlock action beside its mount point.

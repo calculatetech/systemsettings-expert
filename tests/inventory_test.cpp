@@ -2907,7 +2907,8 @@ private Q_SLOTS:
             for (int i = 0; i < 3; ++i) {
                 const auto *button = buttons.at(i);
                 const auto *mount = mounts.at(i);
-                QVERIFY(button->isVisible() && button->isEnabled() && button->width() > 0);
+                QVERIFY(button->isVisible() && button->width() > 0);
+                QCOMPARE(button->isEnabled(), i != 1);
                 QCOMPARE(button->width(), buttons.first()->width());
                 QCOMPARE(button->mapToScene({}).x(), buttons.first()->mapToScene({}).x());
                 QCOMPARE(mount->mapToScene({}).x(), mounts.first()->mapToScene({}).x());
@@ -2924,48 +2925,77 @@ private Q_SLOTS:
         QTRY_VERIFY(!Inventory::instance().busy());
         QVERIFY(cards(root, "driveUnlock").first()->isEnabled());
 
-        auto availability = [&](bool blocked, int count = 3) {
+        const QString resume = "The current hibernation settings prevent TPM unlock of the system drive at startup.";
+        const QString open = "TPM unlock requires a locked data drive. After locking the drive, refresh this page.";
+        auto availability = [&](const QStringList &reasons) {
             refresh(false);
             const auto management = cards(disk->mainUi(), "manageEncryption");
-            QCOMPARE(management.size(), count);
             const auto diskButtons = cards(disk->mainUi(), "diskDriveUnlock");
             const auto tpmButtons = cards(root, "driveUnlock");
-            QCOMPARE(diskButtons.size(), count);
-            QCOMPARE(tpmButtons.size(), count);
-            for (int i = 0; i < count; ++i) {
-                const bool enabled = i != 0 || !blocked;
+            QCOMPARE(management.size(), reasons.size());
+            QCOMPARE(diskButtons.size(), reasons.size());
+            QCOMPARE(tpmButtons.size(), reasons.size());
+            for (int i = 0; i < reasons.size(); ++i) {
                 for (auto *button : {diskButtons[i], tpmButtons[i]}) {
                     QVERIFY(button->isVisible());
-                    QCOMPARE(button->isEnabled(), enabled);
+                    QCOMPARE(button->isEnabled(), reasons[i].isEmpty());
                     const auto *access = QAccessible::queryAccessibleInterface(button);
                     QVERIFY(access);
-                    QCOMPARE(access->text(QAccessible::Description).contains("hibernation settings prevent"), !enabled);
+                    QCOMPARE(access->text(QAccessible::Description), reasons[i]);
                 }
                 QVERIFY(management[i]->isVisible() && management[i]->isEnabled());
-                if (i == 0)
-                    QCOMPARE(cards(root, "driveLocation")[i]->property("text").toString(), "/");
             }
-            for (const auto &page : {volumes, hardware})
-                QCOMPARE(page.join(' ').contains("hibernation settings prevent"), blocked);
+            for (const auto &reason : {resume, open}) {
+                QCOMPARE(volumes.count(reason), reasons.count(reason));
+                QCOMPARE(hardware.count(reason), reasons.contains(reason) ? 1 : 0);
+            }
         };
         e.resume.text = "8:2";
-        availability(true);
+        availability({resume, open, {}});
+        QCOMPARE(cards(root, "driveLocation").first()->property("text").toString(), "/");
         e.resume.text = "0:0";
         e.initResume.text = "RESUME=/dev/vdb";
-        availability(true);
+        availability({resume, open, {}});
         e.initResume.text.clear();
         e.commandLine.text = "quiet resume=UUID=system";
-        availability(true);
+        availability({resume, open, {}});
         e.commandLine.text.clear();
         e.initResume.error = "Permission denied";
-        availability(false);
+        availability({{}, open, {}});
         e.initResume.error.clear();
-        availability(false);
+        availability({{}, open, {}});
         e.blocks.text = e.blocks.text.section("},\n            {", 0, 0) + "}]}";
         e.resume.text = "8:2";
-        availability(true, 1);
+        availability({resume});
         e.resume.text = "0:0";
-        availability(false, 1);
+        availability({{}});
+
+        const QString mapping = R"(,"children":[{"name":"/dev/mapper/data","type":"crypt","fstype":"ext4","maj:min":"253:1"}])";
+        const QString data = R"({"name":"/dev/vda","type":"disk","maj:min":"8:0","fstype":"crypto_LUKS","uuid":"data"%1})";
+        auto drives = [&](const QString &child) {
+            return R"({"blockdevices":[)" + data.arg(child) + "]}";
+        };
+        e.blocks.text = drives(mapping);
+        e.resume.text = "8:2";
+        availability({open});
+        e.blocks.text = drives({});
+        availability({{}});
+        QVERIFY(QMetaObject::invokeMethod(tpm, "refresh"));
+        QVERIFY(!cards(root, "driveUnlock").first()->isEnabled());
+        QVERIFY(!cards(disk->mainUi(), "diskDriveUnlock").first()->isEnabled());
+        QTRY_VERIFY(!Inventory::instance().busy());
+        e.blocks.text = drives(mapping);
+        availability({open});
+        e.blocks.text = R"({"blockdevices":[)" + data.arg(mapping) + R"(,
+            {"name":"/dev/vdb","type":"disk","maj:min":"8:1","fstype":"crypto_LUKS","uuid":"second",
+             "children":[{"name":"/dev/mapper/second","type":"crypt","fstype":"ext4","maj:min":"253:2"}]},
+            {"name":"/dev/vdc","type":"disk","maj:min":"8:2","fstype":"crypto_LUKS","uuid":"system",
+             "children":[{"name":"/dev/mapper/root","type":"crypt","fstype":"ext4","maj:min":"253:3","mountpoints":["/"]}]}]})";
+        availability({open, open, resume});
+        e.blocks.text = drives(mapping);
+        availability({open});
+        e.blocks.text = drives({});
+        availability({{}});
     }
 
     void tpmEvidence()

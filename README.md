@@ -61,7 +61,7 @@ The first supported setup uses a LUKS2 system drive, systemd-boot and dracut on 
 
 ## Unlock a data drive with the TPM
 
-On the TPM page, select your drive under **Drive unlock**. In Disk Encryption, choose **TPM unlock…** beside the drive. Use a locked LUKS2 data drive without startup dependencies. The dialog reads its current TPM methods, including those set up elsewhere.
+On the TPM page, select your drive under **Drive unlock**. In Disk Encryption, choose **TPM unlock…** beside the drive. Use a locked LUKS2 data drive without startup dependencies. If the drive is already unlocked, both pages disable the button. Unmounting alone leaves the drive unlocked. Refresh the page after locking it. The dialog reads its current TPM methods, including those set up elsewhere.
 
 Use your existing passphrase to set up unlock. The default asks for a PIN. Without a PIN, someone with your computer may be able to unlock the drive. Choose **Unlock with TPM** to open it, then mount it in your file manager. This leaves startup settings alone.
 

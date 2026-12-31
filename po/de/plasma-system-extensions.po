@@ -1737,3 +1737,6 @@ msgstr "Die aktuellen Einstellungen für den Ruhezustand verhindern das Entsperr
 
 msgid "Cannot refresh this drive. Try again?"
 msgstr "Die Angaben zu diesem Laufwerk lassen sich nicht aktualisieren. Erneut versuchen?"
+
+msgid "TPM unlock requires a locked data drive. After locking the drive, refresh this page."
+msgstr "Zum Entsperren per TPM muss das Datenlaufwerk gesperrt sein. Aktualisieren Sie diese Seite nach dem Sperren."
