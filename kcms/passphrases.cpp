@@ -37,7 +37,7 @@
 
 namespace {
 template<typename T>
-T request(const QString &method, const QVariantList &args)
+T request(const QString &method, const QVariantList &args, bool *denied = nullptr)
 {
     auto message = QDBusMessage::createMethodCall("org.kde.PlasmaSwap", "/Swap", "org.kde.PlasmaSwap", method);
     message.setArguments(args);
@@ -50,9 +50,11 @@ T request(const QString &method, const QVariantList &args)
     QApplication::restoreOverrideCursor();
     QDBusPendingReply<T> reply = watcher;
     if (reply.isError()) {
+        if (denied)
+            *denied = reply.error().type() == QDBusError::AccessDenied;
         QMessageBox::warning(QApplication::activeWindow(), i18n("Disk Encryption"),
             reply.error().type() == QDBusError::AccessDenied ? i18n("Authorization denied. No settings changed.")
-            : method.startsWith("Inspect") ? i18n("Cannot inspect the volume. Check that the Plasma System Extensions service is installed and up to date.")
+            : (method.startsWith("Inspect") || method == "ManageLuks") ? i18n("Cannot inspect the volume. Check that the Plasma System Extensions service is installed and up to date.")
             : i18n("No confirmation from the service. Check the slots before trying again."));
         return {};
     }
@@ -357,26 +359,27 @@ void driveUnlock(const QString &path, const QString &number, const QString &uuid
     if (!result.isEmpty())
         QMessageBox::information(dialog.parentWidget(), action.currentText(), result);
 }
-}
 
-void manageCredentials(const QString &path, const QString &number, const QString &uuid, const QString &method)
+QVariantMap inspectDrive(const QString &number, const QString &uuid, const QString &method)
 {
-    const auto info = request<QVariantMap>(method == "fido" ? "InspectSecurityKey" : "InspectLuks", {number, uuid});
+    const auto info = request<QVariantMap>(method.isEmpty() ? "ManageLuks" : method == "fido" ? "InspectSecurityKey" : "InspectLuks",
+                                           {number, uuid});
     if (info.isEmpty())
-        return;
+        return {};
     const auto notice = info["notice"].toString();
     if (!notice.isEmpty())
         QMessageBox::information(QApplication::activeWindow(), i18n("Disk Encryption"), notice);
     if (info["stamp"].toString().isEmpty()) {
         QMessageBox::warning(QApplication::activeWindow(), i18n("Disk Encryption"),
                              i18n("Could not confirm the volume and its header. Refresh and check the device and UUID."));
-        return;
+        return {};
     }
-    if (!method.isEmpty())
-        return driveUnlock(path, number, uuid, info, method);
-    QDialog dialog(QApplication::activeWindow());
-    dialog.setWindowTitle(i18n("Manage Encryption"));
-    dialog.setMinimumWidth(qMax(540, dialog.fontMetrics().horizontalAdvance(QString(64, '0'))));
+    return info;
+}
+
+void manageVolume(QDialog &dialog, const QString &path, const QString &number, const QString &uuid, QVariantMap &snapshot, int &page)
+{
+    const auto &info = snapshot;
     QVBoxLayout layout(&dialog);
     QScrollArea area;
     area.setFrameShape(QFrame::NoFrame);
@@ -386,7 +389,7 @@ void manageCredentials(const QString &path, const QString &number, const QString
     layout.addWidget(&area);
     QFormLayout form(content);
     form.setContentsMargins(0, 0, 0, 0);
-    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Close);
     layout.addWidget(&buttons);
     const auto fit = [&] {
         const auto margins = layout.contentsMargins();
@@ -457,7 +460,7 @@ void manageCredentials(const QString &path, const QString &number, const QString
     const int recoveryTab = tabs.addTab(i18n("Recovery"));
     const int passphraseTab = tabs.addTab(i18n("Passphrase"));
     const int backupTab = tabs.addTab(i18n("Backup"));
-    tabs.setCurrentIndex(usable.isEmpty() && restore ? backupTab : passphraseTab);
+    tabs.setCurrentIndex(page < 0 ? (usable.isEmpty() && restore ? backupTab : passphraseTab) : page);
     QToolButton help;
     help.setIcon(QIcon::fromTheme("help-contextual", dialog.style()->standardIcon(QStyle::SP_MessageBoxQuestion)));
     help.setCheckable(true);
@@ -614,6 +617,8 @@ void manageCredentials(const QString &path, const QString &number, const QString
     QObject::connect(&tabs, &QTabBar::currentChanged, selectTab);
     QObject::connect(&survivor, &QComboBox::currentIndexChanged, &recovery, &QLineEdit::clear);
     QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    QEventLoop wait;
+    QObject::connect(&dialog, &QDialog::finished, &wait, &QEventLoop::quit);
     QDBusUnixFileDescriptor packet;
     QObject::connect(&buttons, &QDialogButtonBox::accepted, [&] {
         if (!submit->isEnabled())
@@ -651,20 +656,64 @@ void manageCredentials(const QString &path, const QString &number, const QString
             return;
         packet = sendKeys(keys);
         if (packet.isValid()) {
-            dialog.accept();
+            wait.quit();
             return;
         }
         QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("Cannot send the passphrases. No changes were made."));
     });
     selectTab(tabs.currentIndex());
-    current.setFocus();
-    if (!dialog.exec())
+    dialog.show();
+    while (dialog.isVisible()) {
+        current.setFocus();
+        wait.exec();
+        if (!dialog.isVisible())
+            return;
+        if (!packet.isValid()) {
+            dialog.reject();
+            return;
+        }
+        for (auto *field : {&current, &recovery, &replacement, &confirm})
+            field->clear();
+        bool denied = false;
+        const auto result = request<QString>("Credential", {number, uuid, info["stamp"], op == "generate" ? QString("add") : op, slot.currentText().toInt(),
+                                              op == "change" || op == "remove" ? survivor.currentText().toInt() : -1,
+                                              QVariant::fromValue(packet)}, &denied);
+        packet = {};
+        if (denied)
+            continue;
+        if (!result.isEmpty())
+            QMessageBox::information(&dialog, submit->text(), result);
+        // An error can follow a partial change. Only reuse the form if inspection still agrees.
+        auto fresh = inspectDrive(number, uuid, {});
+        if (fresh != info) {
+            page = tabs.currentIndex();
+            snapshot = std::move(fresh);
+            return;
+        }
+    }
+}
+}
+
+void manageCredentials(const QString &path, const QString &number, const QString &uuid, const QString &method)
+{
+    auto info = inspectDrive(number, uuid, method);
+    if (info.isEmpty())
         return;
-    for (auto *field : {&current, &recovery, &replacement, &confirm})
-        field->clear();
-    const auto result = request<QString>("Credential", {number, uuid, info["stamp"], op == "generate" ? QString("add") : op, slot.currentText().toInt(),
-                                         op == "change" || op == "remove" ? survivor.currentText().toInt() : -1,
-                                         QVariant::fromValue(packet)});
-    if (!result.isEmpty())
-        QMessageBox::information(dialog.parentWidget(), submit->text(), result);
+    if (!method.isEmpty())
+        return driveUnlock(path, number, uuid, info, method);
+
+    QDialog dialog(QApplication::activeWindow());
+    dialog.setWindowTitle(i18n("Manage Encryption"));
+    dialog.setMinimumWidth(qMax(540, dialog.fontMetrics().horizontalAdvance(QString(64, '0'))));
+    dialog.setModal(true);
+    int page = -1;
+    do {
+        manageVolume(dialog, path, number, uuid, info, page);
+        while (dialog.isVisible() && info.isEmpty()) {
+            if (QMessageBox::question(&dialog, dialog.windowTitle(), i18n("Cannot refresh this drive. Try again?"),
+                                      QMessageBox::Retry | QMessageBox::Close, QMessageBox::Close) != QMessageBox::Retry)
+                return;
+            info = inspectDrive(number, uuid, {});
+        }
+    } while (dialog.isVisible());
 }

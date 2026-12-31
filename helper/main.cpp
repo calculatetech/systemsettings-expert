@@ -597,6 +597,11 @@ public Q_SLOTS:
         return QJsonDocument(view).toJson(QJsonDocument::Compact);
     }
 
+    QVariantMap ManageLuks(QString number, QString uuid)
+    {
+        return inspectDrive(number, uuid, false, true);
+    }
+
     QVariantMap InspectLuks(QString number, QString uuid)
     {
         return inspectDrive(number, uuid, false);
@@ -608,10 +613,10 @@ public Q_SLOTS:
     }
 
 private:
-    QVariantMap inspectDrive(const QString &number, const QString &uuid, bool securityKey)
+    QVariantMap inspectDrive(const QString &number, const QString &uuid, bool securityKey, bool manage = false)
     {
         idle.start();
-        if (!allowed("luks.inspect"))
+        if (!allowed("luks.inspect", manage))
             return {};
         Luks::Startup startup;
         auto info = Luks::inspect(volumeFor(number, uuid, startup, false, securityKey), "/var/lib");
@@ -628,11 +633,11 @@ public Q_SLOTS:
                        QDBusUnixFileDescriptor socket)
     {
         idle.start();
-        if (!QStringList{"verify", "add", "change", "remove", "backup", "restore", "start", "stop",
-                         "boot-pin", "boot-enroll", "boot-remove", "tpm-enroll", "tpm-pin", "tpm-remove", "tpm-unlock",
+        const bool manage = QStringList{"verify", "add", "change", "remove", "backup", "restore", "start", "stop"}.contains(action);
+        if (!manage && !QStringList{"boot-pin", "boot-enroll", "boot-remove", "tpm-enroll", "tpm-pin", "tpm-remove", "tpm-unlock",
                          "fido-enroll", "fido-remove", "fido-unlock", "unlock"}.contains(action))
             return i18n("Unknown passphrase action.");
-        if (!allowed("luks." + action))
+        if (!allowed("luks." + action, manage))
             return {};
         Luks::Credentials keys;
         if (!keys.receive(socket.fileDescriptor(), action == "tpm-unlock" || action == "fido-unlock"))
@@ -810,12 +815,25 @@ private:
         return stale;
     }
 
-    bool allowed(const QString &action)
+    bool allowed(const QString &action, bool manage = false)
     {
         const auto caller = message().service();
-        if (run("/usr/bin/pkcheck", {"--system-bus-name", caller, "--allow-user-interaction",
-                                    "--action-id", "org.kde.plasmaswap." + action})
-            && connection().interface()->isServiceRegistered(caller).value())
+        auto check = [&](const QString &id, bool interactive) {
+            QStringList args{"--system-bus-name", caller, "--action-id", "org.kde.plasmaswap." + id};
+            if (interactive)
+                args << "--allow-user-interaction";
+            QProcess process;
+            process.setStandardInputFile(QProcess::nullDevice());
+            process.start("/usr/bin/pkcheck", args);
+            if (!process.waitForFinished(-1) || process.exitStatus() != QProcess::NormalExit)
+                return -1;
+            return process.exitCode();
+        };
+        int result = check(action, !manage);
+        // pkcheck returns 2 for a challenge. A specific denial must still win over a retained grant.
+        if (manage && result == 2)
+            result = check("luks.manage", true);
+        if (result == 0 && connection().interface()->isServiceRegistered(caller).value())
             return true;
         sendErrorReply(QDBusError::AccessDenied, i18n("Authorization denied. No settings changed."));
         return false;

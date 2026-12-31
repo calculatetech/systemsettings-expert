@@ -162,10 +162,12 @@ The installed generator cannot prove what the current startup image contains. Fo
 
 Use a snapshot of a disposable guest. Install the common package, Disk Encryption and the matching system service. Prepare separate test disks with LUKS1 and LUKS2 and known test passphrases. Keep a separate backup. Leave each disk attached and avoid other writers throughout an operation.
 
-1. Open **Disk Encryption**. Compare the mapping and mount information with `lsblk -f`. Choose **Manage encryption…**, expand **Technical details** and compare the UUID, cipher, key size, token associations and slots with `cryptsetup luksDump` for that disk. Verify the original passphrase and try a wrong one. Neither should open a mapping.
-2. Add a second passphrase. Verify it independently with `cryptsetup open --test-passphrase --key-slot N DEVICE` using the slot number and the disposable device path. Always enter secrets at the prompt.
+1. Open **Disk Encryption**. Compare the mapping and mount information with `lsblk -f`. Choose **Manage encryption…**, expand **Technical details** and compare the UUID, cipher, key size, token associations and slots with `cryptsetup luksDump` for that disk. Verify the original passphrase and try a wrong one. Neither should open a mapping. The window stays open and clears the passphrase each time.
+2. Add a second passphrase in the same window. With the default policy and a fresh administrator approval, expect no second administrator prompt. Verify it independently with `cryptsetup open --test-passphrase --key-slot N DEVICE` using the slot number and the disposable device path. Always enter secrets at the prompt.
 3. Change the original using the second as recovery. Check the new slot, the recovery slot and the retired slot independently. Cancel a removal and check again. Remove one passphrase and confirm the last one remains protected.
-4. Open the dialog, add a passphrase externally and try the old selection. The service should refuse it. Reopen the dialog and confirm the new slot appears. Check that denied authorization leaves the header intact.
+4. Open the dialog, add a passphrase externally and try the old selection. The service should refuse it. Confirm that the new slot appears in the same window. Check that denied authorization leaves the header intact.
+
+To test authorization, deny `org.kde.plasmaswap.luks.add` in the guest while a management approval is active. Try adding a passphrase. Confirm the refusal and compare the slots. After approval expires, dismiss the next prompt. Expect no immediate retry. The [pkcheck exit codes](https://polkit.pages.freedesktop.org/polkit/pkcheck.1.html) distinguish a challenge from a denial. Only a challenge can request the temporary `org.kde.plasmaswap.luks.manage` approval.
 
 The service supports ordinary passphrases on uniquely identified block devices with attached headers. You need a free slot to add or change a passphrase. Token slots, ignored slots and unbound keys are unavailable. A fixed startup slot can block retirement. A slot alone cannot tell you whether a startup script uses its credential. Verify your boot and recovery arrangements separately.
 

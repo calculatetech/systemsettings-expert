@@ -170,7 +170,8 @@ KCM.SimpleKCM {
                             Accessible.name: drive.modelData.systemDrive
                                 ? i18nd("plasma-system-extensions", "TPM unlock for system drive %1…", drive.modelData.title)
                                 : i18nd("plasma-system-extensions", "TPM unlock for %1…", drive.modelData.title)
-                            enabled: !kcm.busy
+                            Accessible.description: drive.modelData.unlockBlock ?? ""
+                            enabled: !kcm.busy && !drive.modelData.unlockBlock
                             onClicked: kcm.manage(drive.modelData.title, drive.modelData.luks.number, drive.modelData.luks.uuid, "tpm")
                         }
                         Controls.Label {
@@ -192,11 +193,19 @@ KCM.SimpleKCM {
                         }
                     }
                 }
+                Controls.Label {
+                    Layout.fillWidth: true
+                    visible: !!group.modelData.unlockBlock
+                    text: group.modelData.unlockBlock ?? ""
+                    textFormat: Text.PlainText
+                    wrapMode: Text.Wrap
+                }
                 Flow {
                     Layout.fillWidth: true
                     visible: !!group.modelData.details
                     spacing: Kirigami.Units.smallSpacing
                     Controls.Button {
+                        objectName: "manageEncryption"
                         visible: !!group.modelData.luks
                         enabled: !kcm.busy
                         text: i18nd("plasma-system-extensions", "Manage encryption…")
@@ -204,8 +213,10 @@ KCM.SimpleKCM {
                         onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, "")
                     }
                     Controls.Button {
+                        objectName: "diskDriveUnlock"
                         visible: !!group.modelData.driveUnlock
-                        enabled: !kcm.busy
+                        Accessible.description: group.modelData.unlockBlock ?? ""
+                        enabled: !kcm.busy && !group.modelData.unlockBlock
                         text: i18nd("plasma-system-extensions", "TPM unlock…")
                         icon.name: "security-high"
                         onClicked: kcm.manage(group.modelData.title, group.modelData.luks.number, group.modelData.luks.uuid, "tpm")

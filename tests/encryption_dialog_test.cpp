@@ -6,6 +6,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDBusConnection>
+#include <QDBusContext>
+#include <QPointer>
 #include <QDBusUnixFileDescriptor>
 #include <QDialogButtonBox>
 #include <QLabel>
@@ -16,6 +18,7 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QScopeGuard>
 #include <QTabBar>
 #include <QTest>
 #include <QTimer>
@@ -23,21 +26,30 @@
 
 void manageCredentials(const QString &, const QString &, const QString &, const QString &);
 
-class Service : public QObject {
+class Service : public QObject, protected QDBusContext {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.kde.PlasmaSwap")
 public:
-    QVariantMap info;
+    int inspections = 0;
+    bool deny = false;
+    QVariantMap info, next;
+    QString result = "done";
     QStringList calls;
     Luks::Credentials keys;
 public Q_SLOTS:
-    QVariantMap InspectLuks(QString, QString) { return info; }
+    QVariantMap ManageLuks(QString, QString) { ++inspections; return info; }
     QString Credential(QString number, QString uuid, QString stamp, QString op, int slot, int spare, QDBusUnixFileDescriptor packet)
     {
-        if (number != "8:1" || uuid != "test-id" || stamp != "stamp" || !keys.receive(packet.fileDescriptor()))
+        if (number != "8:1" || uuid != "test-id" || stamp != info["stamp"].toString() || !keys.receive(packet.fileDescriptor()))
             qFatal("Invalid credential request");
         calls << op + QString(" %1 %2").arg(slot).arg(spare);
-        return "done";
+        if (deny) {
+            sendErrorReply(QDBusError::AccessDenied, "denied");
+            return {};
+        }
+        if (!next.isEmpty())
+            info = std::exchange(next, {});
+        return result;
     }
 };
 
@@ -49,32 +61,84 @@ class DialogTest : public QObject {
     const QVariantMap multiple{{"usable", QStringList{"0", "1"}}, {"recovery", QStringList{"0", "1"}},
                                {"offline", true}, {"backups", QStringList{QString(64, 'a'), QString(64, 'b')}}};
 
-    void open(const std::function<void(QDialog *, QTabBar *, QPushButton *)> &inspect)
+    using Step = std::function<void(QDialog *, QTabBar *, QPushButton *)>;
+    void open(const Step &inspect, int submissions = 0)
     {
         service.calls.clear();
+        service.inspections = 0;
+        bool resumed = false;
+        const bool repair = service.next.contains("notice");
+        QPointer<QDialog> window;
+        QString action, slot;
+        QStringList results;
         QTimer timer;
         connect(&timer, &QTimer::timeout, [&] {
             auto *dialog = qobject_cast<QDialog *>(QApplication::activeModalWidget());
             if (!dialog)
                 return;
             timer.stop();
+            const auto cleanup = qScopeGuard([&] {
+                if (QTest::currentTestFailed()) {
+                    dialog->reject();
+                    if (window && window->isVisible())
+                        window->reject();
+                    timer.start();
+                }
+            });
             if (auto *result = qobject_cast<QMessageBox *>(dialog)) {
-                result->accept();
-                QCOMPARE(result->text(), "done");
+                QVERIFY(window && window->isVisible());
+                results << result->text();
+                if (result->button(QMessageBox::Retry)) {
+                    QVERIFY(!window->findChild<QTabBar *>());
+                    service.info = single;
+                    result->button(QMessageBox::Retry)->click();
+                } else
+                    result->accept();
+                timer.start();
                 return;
             }
+            if (!window && results.isEmpty())
+                window = dialog;
+            QCOMPARE(dialog, window.data());
             auto *tabs = dialog->findChild<QTabBar *>();
-            if (tabs)
+            QVERIFY(tabs);
+            if (!results.isEmpty())
+                for (auto *field : dialog->findChildren<QLineEdit *>())
+                    QVERIFY(field->text().isEmpty());
+            if (service.calls.size() < submissions || !submissions) {
                 inspect(dialog, tabs, dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok));
-            else
-                QFAIL("Expected Manage Encryption");
-            if (dialog->isVisible())
+                if (submissions && !QTest::currentTestFailed()) {
+                    if (service.next.isEmpty()) {
+                        action = dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Ok)->text();
+                        slot = dialog->findChild<QComboBox *>()->currentText();
+                    }
+                    timer.start();
+                    return;
+                }
+            }
+            if (submissions && !QTest::currentTestFailed()) {
+                auto *box = dialog->findChild<QDialogButtonBox *>();
+                QVERIFY(dialog->isVisible() && box->button(QDialogButtonBox::Ok)->isEnabled());
+                QVERIFY(dialog->findChild<QLineEdit *>()->isVisible());
+                if (!slot.isEmpty()) {
+                    QCOMPARE(dialog->findChild<QComboBox *>()->currentText(), slot);
+                    QCOMPARE(box->button(QDialogButtonBox::Ok)->text(), action);
+                }
+                resumed = true;
+                box->button(QDialogButtonBox::Close)->click();
+                QVERIFY(!dialog->isVisible());
+            } else if (dialog->isVisible())
                 dialog->reject();
-            else
-                timer.start();
         });
         timer.start(5);
         manageCredentials("/dev/test", "8:1", "test-id", {});
+        QCOMPARE(service.calls.size(), submissions);
+        if (submissions) {
+            QVERIFY(results.contains(service.deny ? QString("Authorization denied. No settings changed.") : service.result));
+            QVERIFY(resumed);
+            QCOMPARE(results.contains("Cannot refresh this drive. Try again?"), repair);
+            QCOMPARE(results.contains("Repair detected"), repair);
+        }
     }
 
     static QString labels(QWidget *dialog)
@@ -215,7 +279,7 @@ private Q_SLOTS:
                         QVERIFY(!submit->isEnabled());
                     }
                 }
-                dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Cancel)->click();
+                dialog->findChild<QDialogButtonBox *>()->button(QDialogButtonBox::Close)->click();
                 QVERIFY(!dialog->isVisible());
             });
             QVERIFY(service.calls.isEmpty());
@@ -295,6 +359,52 @@ private Q_SLOTS:
         });
     }
 
+    void followUp()
+    {
+        service.info = single;
+        service.info["toggle"] = "start";
+        service.next = multiple;
+        service.next["stamp"] = "updated";
+        service.next["toggle"] = "stop";
+        open([&](QDialog *dialog, QTabBar *tabs, QPushButton *submit) {
+            if (service.calls.isEmpty()) {
+                dialog->findChild<QRadioButton *>("add")->click();
+                for (auto *field : dialog->findChildren<QLineEdit *>())
+                    if (field->isVisible())
+                        field->setText(field == dialog->findChild<QLineEdit *>() ? "test" : "new");
+            } else {
+                QCOMPARE(service.inspections, 2);
+                QVERIFY(!dialog->findChild<QRadioButton *>("start"));
+                QVERIFY(dialog->findChild<QRadioButton *>("stop")->isVisible());
+                tabs->setCurrentIndex(2);
+                QVERIFY(dialog->findChild<QRadioButton *>("restore")->isVisible());
+                tabs->setCurrentIndex(1);
+                auto *slot = dialog->findChild<QComboBox *>();
+                QVERIFY(slot->isVisible());
+                slot->setCurrentIndex(1);
+                dialog->findChild<QLineEdit *>()->setText("new");
+            }
+            submit->click();
+        }, 2);
+        QCOMPARE(service.calls, QStringList({"add 0 -1", "verify 1 -1"}));
+        QCOMPARE(service.inspections, 3);
+
+        auto verify = [](QDialog *dialog, QTabBar *, QPushButton *submit) {
+            dialog->findChild<QLineEdit *>()->setText("wrong");
+            submit->click();
+        };
+        service.info = single;
+        service.result = "Incorrect passphrase";
+        service.next = {{"notice", "Repair detected"}};
+        open(verify, 1);
+        QCOMPARE(service.inspections, 3);
+        service.result = "done";
+        service.deny = true;
+        open(verify, 1);
+        QCOMPARE(service.inspections, 1);
+        service.deny = false;
+    }
+
     void submission()
     {
         for (const QString op : {"verify", "add", "generate", "change", "remove", "backup", "restore", "start", "stop"}) {
@@ -304,6 +414,7 @@ private Q_SLOTS:
             service.info["startup"] = "Confirm mounting";
             service.info["usable"] = service.info["recovery"] = QStringList{"0", "4", "7"};
             QByteArray generated;
+            bool cancelled = false;
             open([&](QDialog *dialog, QTabBar *tabs, QPushButton *submit) {
                 tabs->setCurrentIndex(op == "generate" ? 0 : op == "backup" || op == "restore" ? 2 : 1);
                 auto *choice = dialog->findChild<QRadioButton *>(op);
@@ -314,9 +425,11 @@ private Q_SLOTS:
                     if (combo->isVisible())
                         combo->setCurrentIndex(1);
                 const auto fields = dialog->findChildren<QLineEdit *>();
-                QTimer::singleShot(0, [] { QApplication::activeModalWidget()->close(); });
-                submit->click();
-                QVERIFY(service.calls.isEmpty() && dialog->isVisible());
+                if (!cancelled) {
+                    QTimer::singleShot(0, [] { QApplication::activeModalWidget()->close(); });
+                    submit->click();
+                    QVERIFY(service.calls.isEmpty() && dialog->isVisible());
+                }
                 const bool retire = op == "change" || op == "remove";
                 const bool add = op == "change" || op == "add";
                 QCOMPARE(fields[1]->isVisible(), retire);
@@ -330,36 +443,37 @@ private Q_SLOTS:
                     fields[3]->setText("new");
                 }
                 if (retire || op == "restore" || op == "start" || op == "stop" || op == "generate") {
-                    for (bool accept : {false, true}) {
-                        QTimer::singleShot(0, [&, accept] {
-                            auto *modal = QApplication::activeModalWidget();
-                            if (op == "generate") {
-                                if (accept)
-                                    generated = modal->findChild<QLineEdit *>()->text().toLatin1();
-                                QDialogButtonBox *box = nullptr;
-                                for (auto *candidate : modal->findChildren<QDialogButtonBox *>())
-                                    if (candidate->button(QDialogButtonBox::Ok))
-                                        box = candidate;
-                                QVERIFY(box);
-                                auto *ok = box->button(QDialogButtonBox::Ok);
-                                QVERIFY(!ok->isEnabled());
-                                modal->findChildren<QCheckBox *>().last()->click();
-                                QVERIFY(ok->isEnabled());
-                                box->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
-                            } else {
-                                auto *review = qobject_cast<QMessageBox *>(modal);
-                                QVERIFY(review);
-                                review->button(accept ? QMessageBox::Ok : QMessageBox::Cancel)->click();
-                            }
-                        });
-                        submit->click();
-                        QCOMPARE(dialog->isVisible(), !accept);
-                        QVERIFY(service.calls.isEmpty());
-                    }
+                    const bool accept = cancelled;
+                    QTimer::singleShot(0, [&, accept] {
+                        auto *modal = QApplication::activeModalWidget();
+                        if (op == "generate") {
+                            if (accept)
+                                generated = modal->findChild<QLineEdit *>()->text().toLatin1();
+                            QDialogButtonBox *box = nullptr;
+                            for (auto *candidate : modal->findChildren<QDialogButtonBox *>())
+                                if (candidate->button(QDialogButtonBox::Ok))
+                                    box = candidate;
+                            QVERIFY(box);
+                            auto *ok = box->button(QDialogButtonBox::Ok);
+                            QVERIFY(!ok->isEnabled());
+                            modal->findChildren<QCheckBox *>().last()->click();
+                            QVERIFY(ok->isEnabled());
+                            box->button(accept ? QDialogButtonBox::Ok : QDialogButtonBox::Cancel)->click();
+                        } else {
+                            auto *review = qobject_cast<QMessageBox *>(modal);
+                            QVERIFY(review);
+                            review->button(accept ? QMessageBox::Ok : QMessageBox::Cancel)->click();
+                        }
+                    });
+                    submit->click();
+                    cancelled = !accept;
+                    QVERIFY(service.calls.isEmpty());
                 } else
                     submit->click();
-                QVERIFY(!dialog->isVisible());
-            });
+                QVERIFY(dialog->isVisible());
+            }, 1);
+            QVERIFY(!cancelled);
+            QCOMPARE(service.inspections, 2);
             const auto expected = (op == "generate" ? QString("add") : op) + (op == "change" || op == "remove" ? " 4 7" : op == "restore" ? " 0 -1" : " 4 -1");
             QCOMPARE(service.calls, QStringList{expected});
             QCOMPARE(QByteArray(service.keys.current), "test");

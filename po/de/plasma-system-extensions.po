@@ -1731,3 +1731,9 @@ msgstr "Eine temporäre Regel steuert Zswap. Prüfen Sie /run/tmpfiles.d."
 
 msgid "Kernel option at this boot: %1"
 msgstr "Kernel-Option bei diesem Start: %1"
+
+msgid "The current hibernation settings prevent TPM unlock of the system drive at startup."
+msgstr "Die aktuellen Einstellungen für den Ruhezustand verhindern das Entsperren des Systemlaufwerks per TPM beim Start."
+
+msgid "Cannot refresh this drive. Try again?"
+msgstr "Die Angaben zu diesem Laufwerk lassen sich nicht aktualisieren. Erneut versuchen?"

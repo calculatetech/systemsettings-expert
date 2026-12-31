@@ -51,7 +51,7 @@ Open **Security & Privacy → Trusted Platform Module**. If access is restricted
 
 ## Unlock your system drive at startup
 
-Open **Trusted Platform Module → Drive unlock** and select your system drive. You can also choose **TPM unlock…** beside the drive mounted at `/` in Disk Encryption. Both pages show methods you set up elsewhere.
+Open **Trusted Platform Module → Drive unlock** and select your system drive. You can also choose **TPM unlock…** beside the drive mounted at `/` in Disk Encryption. Both pages disable TPM startup unlock when the hibernation settings conflict with it. You can still manage the drive’s passphrases and use TPM unlock on eligible data drives.
 
 If your startup image supports unlock, enter an existing passphrase and choose a PIN. The service tests both methods. Restart with your passphrase handy. If the chip cannot release the key, enter that passphrase at the startup prompt.
 
@@ -77,9 +77,13 @@ Setup needs [systemd-cryptenroll](https://manpages.debian.org/trixie/systemd-cry
 
 ## Manage an encrypted drive
 
-Go to **Security & Privacy → Disk Encryption**. Find your drive by its label, size and mount points. **Show details** reveals the devices behind it. Choose **Manage encryption…** and authorize inspection. The help icon beside the tabs explains the selected section. Open **Technical details** to see the UUID and key slots. A slot is a numbered place where LUKS stores an unlock method. Under **Passphrase**, **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
+Go to **Security & Privacy → Disk Encryption**. Find your drive by its label, size and mount points. **Show details** reveals the devices behind it. Choose **Manage encryption…** and authorize management. The help icon beside the tabs explains the selected section. Open **Technical details** to see the UUID and key slots. A slot is a numbered place where LUKS stores an unlock method. Under **Passphrase**, **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
 
-LUKS2 keeps two copies of its header. When you open **Manage encryption…** or check a passphrase, cryptsetup may automatically repair a damaged copy. Disk Encryption tells you when it confirms a repair. If the repair changed the settings you reviewed, reopen the dialog before trying again.
+The window stays open after each action. It clears the passphrase fields and reads the drive again. You can verify a new passphrase as soon as its slot appears. **Close** leaves completed changes in place.
+
+[Polkit](https://polkit.pages.freedesktop.org/polkit/polkit.8.html) normally remembers administrator approval for this application for a few minutes. It can cover other encrypted drives even after you close the window. Each action still checks permissions and requires the relevant disk passphrase. The toolbar check, TPM and security keys have separate permissions.
+
+LUKS2 keeps two copies of its header. When you open **Manage encryption…** or check a passphrase, cryptsetup may automatically repair a damaged copy. Disk Encryption tells you when it confirms a repair. If a repair changed the settings, review the refreshed slots before trying again.
 
 If you have only one passphrase, add a spare or create a recovery key first. To change or remove a passphrase, enter it and a different working passphrase for a second slot. A change puts the new passphrase in a free slot and verifies it before removing the old one. Slots linked to hardware tokens stay protected.
 

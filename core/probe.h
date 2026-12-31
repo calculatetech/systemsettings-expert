@@ -61,6 +61,7 @@ struct Evidence {
     bool zramSupport = false, zramManaged = false;
     QByteArray fstabBytes;
 
+    bool hasStartupResume() const;
     bool allowsAutomaticResume() const;
     QString zswapOption() const;
 };

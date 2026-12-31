@@ -427,6 +427,12 @@ Evidence Probe::activity()
 
 static const QRegularExpression resumeAssignment(R"((?:^|\n)(?!\s*#)[^\n]*\bRESUME\s*=)");
 
+bool Evidence::hasStartupResume() const
+{
+    const auto device = resume.text.trimmed();
+    return (!device.isEmpty() && device != "0:0") || !initResume.text.trimmed().isEmpty() || commandLine.text.contains("resume=");
+}
+
 bool Evidence::allowsAutomaticResume() const
 {
     // A pending boot change prevents selection without changing the running policy.

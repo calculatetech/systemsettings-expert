@@ -292,8 +292,7 @@ QString Luks::checkBoot(const Snapshot &s, const Device &root, Volume &volume)
 {
     const auto &e = s.evidence;
     const auto name = root.path.section('/', -1);
-    if (!e.resume.error.isEmpty() || e.resume.text.trimmed() != "0:0" || !e.initResume.error.isEmpty()
-        || !e.initResume.text.trimmed().isEmpty() || e.commandLine.text.contains("resume="))
+    if (!e.resume.error.isEmpty() || e.resume.text.trimmed().isEmpty() || !e.initResume.error.isEmpty() || e.hasStartupResume())
         return i18n("Startup unlock needs a system without a hibernation resume device.");
     const auto id = loaderValue("DevicePartUUID").toLower();
     const auto *esp = s.resolve("PARTUUID=" + id);

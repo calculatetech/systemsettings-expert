@@ -2923,6 +2923,49 @@ private Q_SLOTS:
         QVERIFY(!buttons.first()->isEnabled());
         QTRY_VERIFY(!Inventory::instance().busy());
         QVERIFY(cards(root, "driveUnlock").first()->isEnabled());
+
+        auto availability = [&](bool blocked, int count = 3) {
+            refresh(false);
+            const auto management = cards(disk->mainUi(), "manageEncryption");
+            QCOMPARE(management.size(), count);
+            const auto diskButtons = cards(disk->mainUi(), "diskDriveUnlock");
+            const auto tpmButtons = cards(root, "driveUnlock");
+            QCOMPARE(diskButtons.size(), count);
+            QCOMPARE(tpmButtons.size(), count);
+            for (int i = 0; i < count; ++i) {
+                const bool enabled = i != 0 || !blocked;
+                for (auto *button : {diskButtons[i], tpmButtons[i]}) {
+                    QVERIFY(button->isVisible());
+                    QCOMPARE(button->isEnabled(), enabled);
+                    const auto *access = QAccessible::queryAccessibleInterface(button);
+                    QVERIFY(access);
+                    QCOMPARE(access->text(QAccessible::Description).contains("hibernation settings prevent"), !enabled);
+                }
+                QVERIFY(management[i]->isVisible() && management[i]->isEnabled());
+                if (i == 0)
+                    QCOMPARE(cards(root, "driveLocation")[i]->property("text").toString(), "/");
+            }
+            for (const auto &page : {volumes, hardware})
+                QCOMPARE(page.join(' ').contains("hibernation settings prevent"), blocked);
+        };
+        e.resume.text = "8:2";
+        availability(true);
+        e.resume.text = "0:0";
+        e.initResume.text = "RESUME=/dev/vdb";
+        availability(true);
+        e.initResume.text.clear();
+        e.commandLine.text = "quiet resume=UUID=system";
+        availability(true);
+        e.commandLine.text.clear();
+        e.initResume.error = "Permission denied";
+        availability(false);
+        e.initResume.error.clear();
+        availability(false);
+        e.blocks.text = e.blocks.text.section("},\n            {", 0, 0) + "}]}";
+        e.resume.text = "8:2";
+        availability(true, 1);
+        e.resume.text = "0:0";
+        availability(false, 1);
     }
 
     void tpmEvidence()
