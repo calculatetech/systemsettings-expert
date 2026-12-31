@@ -74,7 +74,7 @@ ColumnLayout {
     }
     Message { text: kcm.result }
     Message {
-        text: kcm.installed ? "" : i18nd("plasma-system-extensions", "Preview only. Install plasma-system-extensions-service to apply changes.")
+        text: kcm.installed ? "" : i18nd("plasma-system-extensions", "Preview only. Install the Plasma System Extensions service to apply changes.")
     }
     Message { text: form.policy.reason || "" }
     Message {

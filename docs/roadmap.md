@@ -10,7 +10,7 @@ No task is active.
 
 ## Planned next
 
-- ⏭ **PSE-010 · 1.0 · Prepare a release candidate.** Ship independent Debian packages and add installation paths for RPM, Arch and image-based Plasma desktops. Test upgrades and removal. Publish a support matrix and administrator instructions.
+No further tasks are planned for this release.
 
 ## Planned later
 
@@ -26,6 +26,7 @@ No task is declined.
 
 ## Completed
 
+- ✅ **PSE-010 · 1.0.0-rc.1 · Prepare a release candidate.** [Choose an installation method](installation.md) for a Plasma 6 desktop. The [test results](testing.md#what-the-checks-showed) cover independent Debian pages, package upgrades, removal and image-based deployment.
 - ✅ **PSE-009 · 0.9 · Broaden support.** Keep the main controls visible and move details out of the way. Use FIDO2 keys or a firmware check for TPM unlock on a data drive. Manage swap on writable storage under `/var`, detect automatic EFI resume and recognize patched kernels that offer hibernation under lockdown. [Tests](testing.md#what-the-checks-showed) cover recovery, external settings and Kubuntu 26.04.
 - ✅ **PSE-008 · 0.8 · Unlock boot volumes.** Set up TPM unlock for a LUKS2 system drive on supported systemd-boot and dracut systems. [Guest tests](testing.md#system-drive-unlock) confirmed PIN and unattended startup, then passphrase recovery with a replacement TPM.
 - ✅ **PSE-007 · 0.7 · Unlock secondary volumes with a TPM.** Open a locked LUKS2 data drive from either TPM or Disk Encryption, with an optional PIN. [Guest tests](testing.md#tpm-drive-unlock) verified passphrase recovery and fresh enrollment after a PCR change.

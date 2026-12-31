@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: LGPL-2.1-or-later
 
 cmake_minimum_required(VERSION 3.22)
-project(plasma-system-extensions VERSION 0.9.0 LANGUAGES CXX)
+project(plasma-system-extensions VERSION 1.0.0 LANGUAGES CXX)
+message(STATUS "Plasma System Extensions ${PROJECT_VERSION}-rc.1")
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

@@ -1,24 +1,27 @@
 Source: plasma-system-extensions
 Section: kde
 Priority: optional
-Maintainer: Plasma System Extensions contributors <maintainers@example.invalid>
+Maintainer: Michael Beutler <mikebeutler84@gmail.com>
 Build-Depends: debhelper-compat (= 13), systemd <!nocheck>, cryptsetup-bin <!nocheck>, libcryptsetup-dev, libfido2-dev, libarchive-dev, libtss2-dev, pkg-config, gettext, cmake, ninja-build, extra-cmake-modules,
  qt6-base-dev, qt6-declarative-dev, libkf6coreaddons-dev, libkf6kcmutils-dev,
  libkf6i18n-dev, libkirigami-dev, qml6-module-org-kde-kirigami,
- qml6-module-org-kde-kcmutils, qml6-module-qtquick-controls,
+ qml6-module-org-kde-kcmutils, qml6-module-qtquick, qml6-module-qtquick-controls,
  qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript
 Standards-Version: 4.7.2
 Rules-Requires-Root: no
 
 Package: plasma-system-extensions
 Architecture: all
-Depends: ${misc:Depends}, kcm-virtualmemory, kcm-hibernation, kcm-disk-encryption, kcm-tpm
+Depends: ${misc:Depends}, kcm-virtualmemory (>= ${source:Version}),
+ kcm-hibernation (>= ${source:Version}), kcm-disk-encryption (>= ${source:Version}),
+ kcm-tpm (>= ${source:Version})
 Description: Plasma System Settings extensions
- This metapackage installs all four inspection pages.
+ This metapackage installs the pages for swap, hibernation, disk encryption
+ and TPM unlock. Install the matching system service to apply changes.
 
 Package: plasma-system-extensions-common
 Architecture: any
-Depends: ${misc:Depends}, ${shlibs:Depends}, util-linux,
+Depends: ${misc:Depends}, ${shlibs:Depends}, qml6-module-qtquick,
  qml6-module-org-kde-kirigami, qml6-module-org-kde-kcmutils,
  qml6-module-qtquick-controls, qml6-module-qtquick-layouts,
  qml6-module-qtqml-workerscript
@@ -48,8 +51,9 @@ Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
  systemsettings | libkf6kcmutils-bin
 Recommends: plasma-system-extensions-service (= ${binary:Version})
-Description: manage disk encryption passphrases in Plasma
+Description: manage disk encryption in Plasma
  Manage LUKS passphrases, recovery keys, header backups and automatic mounts.
+ Use a FIDO2 security key to unlock a LUKS2 data drive.
 
 Package: kcm-tpm
 Architecture: any
@@ -57,14 +61,15 @@ Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= 
  systemsettings | libkf6kcmutils-bin
 Recommends: plasma-system-extensions-service (= ${binary:Version})
 Description: inspect boot measurements and unlock drives with a TPM in Plasma
- Check Secure Boot, firmware logs and TPM registers. Unlock a secondary
- LUKS2 drive using the TPM with an optional PIN.
+ Check Secure Boot and firmware measurements. Use the TPM with an optional
+ PIN to unlock a LUKS2 data drive or a supported system drive.
 
 Package: plasma-system-extensions-service
 Architecture: any
 Depends: ${misc:Depends}, ${shlibs:Depends}, plasma-system-extensions-common (= ${binary:Version}),
- dbus, polkitd, systemd, util-linux
+ dbus, polkitd, systemd
 Recommends: systemd-cryptsetup
 Suggests: btrfs-progs, systemd-boot-tools
 Description: authorized storage changes for Plasma System Settings
- Check system state and apply swap, hibernation and LUKS changes through Polkit and D-Bus.
+ Check system state and apply swap, hibernation and LUKS changes through
+ Polkit and D-Bus.

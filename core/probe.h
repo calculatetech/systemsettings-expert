@@ -58,7 +58,9 @@ struct Mapping {
 };
 
 QStringList swapFields(const QString &line);
+QString storageTool(const QString &path);
 QString btrfsTool();
+QString btrfsRestorecon();
 QString btrfsIssue(const QString &path);
 
 class Probe

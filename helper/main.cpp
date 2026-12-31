@@ -22,9 +22,12 @@
 #include <QTemporaryDir>
 #include <algorithm>
 #include <fcntl.h>
+#include <linux/fs.h>
 #include <sys/stat.h>
 #include <sys/swap.h>
+#include <sys/syscall.h>
 #include <sys/sysmacros.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 namespace {
@@ -89,6 +92,14 @@ bool verify(const QString &path, bool active, int priority)
         && (!active || qMax(-1, area.priority.toInt()) == priority);
 }
 
+QByteArray selinuxType(const QByteArray &path)
+{
+    char context[4097] {};
+    if (lgetxattr(path, "security.selinux", context, sizeof(context) - 1) <= 0)
+        return {};
+    return QByteArray(context).split(':').value(2);
+}
+
 bool validExisting(const Target &target)
 {
     const auto path = QFile::encodeName(target.path);
@@ -100,11 +111,11 @@ bool validExisting(const Target &target)
         if (!S_ISBLK(st.st_mode) || target.number != QString("%1:%2").arg(major(st.st_rdev)).arg(minor(st.st_rdev))
             || !holders.exists() || !holders.isReadable()
             || !holders.isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot)
-            || !run("/usr/sbin/blkid", {"-p", "-o", "value", "-s", "UUID", target.path}, target.spec.mid(5).toUtf8()))
+            || !run(storageTool("/sbin/blkid"), {"-p", "-o", "value", "-s", "UUID", target.path}, target.spec.mid(5).toUtf8()))
             return false;
     } else if (!S_ISREG(st.st_mode) || st.st_nlink != 1 || (st.st_mode & 077))
         return false;
-    return run("/usr/sbin/blkid", {"-p", "-o", "value", "-s", "TYPE", target.path}, "swap");
+    return run(storageTool("/sbin/blkid"), {"-p", "-o", "value", "-s", "TYPE", target.path}, "swap");
 }
 
 // Keep the old boot files until both generators have succeeded.
@@ -262,7 +273,10 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     const auto parent = QFileInfo(target.path).path();
     const auto staged = QFile::encodeName(output);
     const auto path = QFile::encodeName(target.path);
-    const auto exchange = [&] { return renameat2(AT_FDCWD, path, AT_FDCWD, staged, RENAME_EXCHANGE) == 0; };
+    const auto exchange = [&] {
+        // musl has no renameat2 wrapper.
+        return syscall(SYS_renameat2, AT_FDCWD, path.constData(), AT_FDCWD, staged.constData(), RENAME_EXCHANGE) == 0;
+    };
     const bool changeCache = setup.compression != zswap;
     if (!setup.view["block"].toString().isEmpty() || priority < -1 || priority > 32767 || bootPriority < -1 || bootPriority > 32767
         || (changeCache && (setup.compression < 0 || zswap < 0 || zswap > 1))
@@ -303,7 +317,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
 
     bool created = false, subvolume = false, stopped = false, started = false, written = false, cached = false;
     BootUpdate bootUpdate;
-    bool exchanged = false;
+    bool exchanged = false, labelFailed = false;
     auto apply = [&]() -> bool {
         if (target.create || resize) {
             if (setup.filesystem == "btrfs") {
@@ -312,10 +326,24 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
                 subvolume = !resize;
                 if (!resize && chmod(QFile::encodeName(parent), 0755))
                     return false;
+                // Btrfs can leave the new subvolume unlabeled, so logind cannot reach the file.
+                const auto restorecon = resize ? QString() : btrfsRestorecon();
+                if (!restorecon.isEmpty()) {
+                    const bool labeled = run(restorecon, {parent});
+                    const auto type = selinuxType(QFile::encodeName(parent));
+                    if (!labeled || type.isEmpty() || type == "unlabeled_t") {
+                        labelFailed = true;
+                        return false;
+                    }
+                }
                 created = true;
                 if (!run(btrfsTool(), {"filesystem", "mkswapfile", "--size", QString::number(size) + "G", output})
                     || !run(btrfsTool(), {"inspect-internal", "map-swapfile", "-r", output}))
                     return false;
+                if (!restorecon.isEmpty() && (!run(storageTool("/sbin/mkswap"), {output}) || selinuxType(staged) != "swapfile_t")) {
+                    labelFailed = true;
+                    return false;
+                }
             } else {
                 const int fd = open(staged, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
                 if (fd < 0)
@@ -323,7 +351,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
                 created = true;
                 const auto error = posix_fallocate(fd, 0, qint64(size) << 30);
                 close(fd);
-                if (error || !run("/usr/sbin/mkswap", {output}))
+                if (error || !run(storageTool("/sbin/mkswap"), {output}))
                     return false;
             }
             auto candidate = target;
@@ -405,8 +433,11 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         restored = QFile::remove(output);
     if (subvolume && restored)
         restored = run(btrfsTool(), {"subvolume", "delete", parent});
-    if (restored && QFile::remove(state + "pending"))
+    if (restored && QFile::remove(state + "pending")) {
+        if (labelFailed)
+            return i18n("Could not set SELinux labels for swap. Check policycoreutils and SELinux support in util-linux. Previous settings were retained.");
         return i18n("The change failed. Previous settings were retained. Check disk space, swap support and startup settings.");
+    }
     return i18n("Recovery incomplete. Check active swap and /var/lib/plasma-system-extensions/pending with an administrator before restarting.");
 }
 

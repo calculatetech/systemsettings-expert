@@ -1,3 +1,10 @@
+plasma-system-extensions (1.0.0~rc1) UNRELEASED; urgency=medium
+
+  * Update all four pages together when upgrading the metapackage.
+  * Declare Qt Quick explicitly and update the encryption and TPM descriptions.
+
+ -- Michael Beutler <mikebeutler84@gmail.com>  Wed, 30 Dec 2026 18:11:10 -0500
+
 plasma-system-extensions (0.9.0) UNRELEASED; urgency=medium
 
   * Add FIDO2 data drive unlock and a firmware policy for TPM unlock.

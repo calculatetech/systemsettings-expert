@@ -1,4 +1,4 @@
-# Testing Plasma System Extensions 0.9
+# Testing Plasma System Extensions 1.0.0-rc.1
 
 ## Build and test on Debian 13
 
@@ -55,34 +55,13 @@ Use a disposable Debian 13 amd64 guest with OVMF, swtpm, systemd-boot, bootctl a
 
 ## Install local packages
 
-Start a fresh shell in the disposable desktop. Build in a writable checkout with a writable parent directory.
+Start with a snapshot of a disposable desktop. [Build and install the packages for your distribution](installation.md). Leave the service out for the first Debian or Ubuntu check. For write tests, use a guest with a working Polkit authentication agent. Install btrfs-progs for Btrfs.
 
-```sh
-dpkg-buildpackage -us -uc -b
-```
-
-As root, install the common library and one page. Substitute another package name from the [page list](../README.md) for a different page.
-
-```sh
-apt-get install --no-install-recommends ../plasma-system-extensions-common_0.9.0_*.deb ../kcm-virtualmemory_0.9.0_*.deb
-```
-
-For a preview, leave the service uninstalled. For write tests, use a disposable guest with a snapshot and a working Polkit authentication agent. Install the service on that guest only. Install btrfs-progs for Btrfs.
-
-```sh
-apt-get install ../plasma-system-extensions-service_0.9.0_*.deb
-```
-
-For all four pages and the service, install the metapackage and its local dependencies together.
-
-```sh
-apt-get install ../plasma-system-extensions-common_0.9.0_*.deb ../plasma-system-extensions_0.9.0_*.deb ../plasma-system-extensions-service_0.9.0_*.deb \
-  ../kcm-virtualmemory_0.9.0_*.deb ../kcm-hibernation_0.9.0_*.deb ../kcm-disk-encryption_0.9.0_*.deb ../kcm-tpm_0.9.0_*.deb
-```
-
-Reopen System Settings as the desktop user. Search for the terms in the [page list](../README.md). Removing a page or the service keeps the files and startup entries you applied.
-
-The local packages use a placeholder maintainer. Set a distribution contact before publishing.
+1. Record active swap, the contents of fstab and crypttab, boot files, sleep settings and LUKS key slots. Compare them after each installation, upgrade and removal. Do this before applying any changes.
+2. [Check discovery](installation.md#check-the-installation) as the desktop user. On Debian and Ubuntu, install one page at a time. Only installed pages should appear. Add the matching service and check that **Check as Administrator…** works after authorization.
+3. Install all four pages. Search for each one in System Settings. In Virtual Memory, switch between **Overview**, **Swap Methods** and **Advanced**. Close the pages, upgrade from 0.8 in a separate guest and repeat.
+4. On Debian and Ubuntu, remove a page and check that the other three still open. Remove the service. Check that inspection still works and no change is applied. On image-based desktops, check the running deployment after each restart.
+5. Remove the remaining packages. Confirm the pages disappear after refreshing the desktop cache. Test the original swap and independent unlock method again.
 
 ## Check device visibility and permissions
 
@@ -209,6 +188,10 @@ On Debian 13 [kernel lockdown](https://manpages.debian.org/trixie/manpages/kerne
 
 A Debian guest booted with `lockdown=integrity` retained `mem` and lost `disk`. The service refused enablement and coordinated resize. Disabling managed hibernation preserved active swap. Fixtures independently varied firmware and lockdown status. The guest test did not change firmware keys.
 
+For the candidate, two Debian 13 guests ran the same patched Linux Surface kernel (`7.3.10-1-surface`) with integrity lockdown. One used Secure Boot with test keys. The other had Secure Boot off. The page reported the block in both guests when the kernel withheld disk sleep. After the test operator enabled the kernel's hibernation capability at boot, both guests kept lockdown, powered off and restored a running process. The app made no change to firmware keys or kernel security settings.
+
+Both tests used matching OS identities in the installed system and its startup image. An earlier image identified itself as dracut and cold-booted. If your computer starts a new session, compare `/etc/os-release` with the startup image's `initrd-release` and check the journal for `HibernateLocation`.
+
 ### Supported changes and recovery
 
 The [service](../helper/main.cpp) creates `/pse.swap` on ext4 or XFS and `/pse-swap/swapfile` in a separate subvolume on single-device Btrfs. On read-only or OSTree systems it uses the corresponding location under a separately mounted, writable `/var`. Only an active private file in one of those locations can be replaced. The service checks the signature, owner, size, startup settings and available space. An inactive file without a startup entry has no verified swap identity. After disabling a temporary file, an administrator must verify it before reuse. It accepts existing private swap files under trusted root-owned directories, swap partitions and LVM volumes with unique UUIDs. It checks the swap signature again before use. When adding an inactive file to startup, activate it now as well so Linux can check its allocation. Unsupported startup options, ambiguous labels, duplicate entries and external swap units can prevent changes. If a systemd swap drop-in is present, the service blocks edits because the effective settings may differ from fstab.
@@ -267,6 +250,36 @@ grep -E '^(Name|X-KDE-System-Settings-Category)=' \
 Plasma 6.3 uses `system-administration` for System and `security-privacy` for Security & Privacy. Power Management is a page within System. Hibernation appears in that same category.
 
 ## What the checks showed
+
+### 1.0.0-rc.1
+
+The [install matrix](installation.md#choose-a-build) lists the tested x86-64 builds. All 21 tests passed on Debian, Ubuntu, Fedora, openSUSE, OpenMandriva, Arch, CachyOS and Alpine. Containers covered package installation, page discovery and launch, dependencies and removal. Separate Kubuntu and Debian desktop checks covered System Settings search, the three Virtual Memory tabs and standalone pages.
+
+The Alpine build ran in a guest with a Debian kernel, Polkit and system bus. The service created and resized files on ext4 and Btrfs and changed the priority of a swap partition. The systemd sleep tests used a separate copy of `systemd-analyze` on Alpine.
+
+Debian 13 and Ubuntu 26.04 guests upgraded from 0.8 with active swap and encrypted storage. Their settings survived installation and removal. An independent passphrase still worked. Ubuntu restored a running process after power-off. In Debian, the service rolled back a resize after an initramfs build failed. A successful retry updated GRUB and the resume offset. A second Debian guest created a 3 GiB file on a Btrfs root directly from Hibernation. Both guests resumed with the previous boot ID and process.
+
+Fedora Kinoite 44 installed and removed the Fedora RPM in separate deployments. The existing swap and sleep settings stayed intact. In a copy with Btrfs at `/var`, the service created a file alongside zram. A Fedora 44 guest with a writable Btrfs root tested the same operation under `/`. Both kept SELinux enforcing, preserved an externally assigned label while growing the file from 1 to 5 GiB and resumed after power-off. Missing or failing tools and a build of `mkswap` without SELinux support left the previous settings intact.
+
+To repeat the label check on either Btrfs layout, use a disposable guest. Create a file through Virtual Memory. Set `file` to the path shown in the page. Check the following before and after resizing. The file should belong to root with mode 600. The directory should match local policy. Confirm that Hibernation shows the same offset as Btrfs.
+
+```sh
+file=/var/pse-swap/swapfile
+sudo matchpathcon -V "$(dirname "$file")"
+test "$(sudo stat -c '%u:%a' "$file")" = 0:600
+sudo stat -c %C "$file" | grep ':swapfile_t:'
+sudo btrfs inspect-internal map-swapfile -r "$file"
+swapon --show
+busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate
+```
+
+On transactional openSUSE Tumbleweed, the four pages and service appeared after booting the installation snapshot and disappeared after booting the removal snapshot. The service protected an existing automatic resume target. With hibernation temporarily disabled, it added a second swap file under `/var`, grew it from 1 to 2 GiB and deactivated it. The original swap file kept its priority and startup settings.
+
+The [lockdown checks](#secure-boot-and-kernel-lockdown) included a patched kernel with Secure Boot on. A separate test stopped a startup swap file temporarily. Debian's logind reported hibernation unavailable. With kernel state or mode information missing, Virtual Memory protected possible resume targets and still allowed a known undersized file to grow from 1 to 2 GiB.
+
+In a GRUB 2.12 guest, a nonbreaking space separated `resume_offset=55321` and `nohibernate` from preceding words. Linux set the offset and removed `disk` from the sleep states. With the flag in a quoted value and the offset in a comment, Linux kept `disk` and an offset of 0.
+
+### Earlier builds
 
 In 0.9 Debian 13 and Fedora Kinoite 44 UEFI guests resumed with the same boot ID and a surviving process after systemd selected a swap file. Kinoite kept zram active alongside a 5 GiB file on ext4 under `/var` with SELinux enforcing. Both guests used direct kernel boot in QEMU without the emulated ICH9 watchdog. A Debian image with a mismatched OS identity cold-booted. The lockdown cases with disk sleep used fixtures.
 

@@ -4,6 +4,7 @@
 #include "luks.h"
 #include <QTemporaryDir>
 #include <QProcess>
+#include <QStandardPaths>
 #include <QTest>
 #include <libcryptsetup.h>
 #include <unistd.h>
@@ -11,7 +12,14 @@
 class LuksTest : public QObject
 {
     Q_OBJECT
+    const QString cryptsetup = QStandardPaths::findExecutable("cryptsetup", {"/usr/sbin", "/sbin", "/usr/bin", "/bin"});
+
 private Q_SLOTS:
+    void initTestCase()
+    {
+        QVERIFY2(!cryptsetup.isEmpty(), "Install cryptsetup to run the LUKS tests.");
+    }
+
     void packet()
     {
         int pair[2];
@@ -52,7 +60,7 @@ private Q_SLOTS:
         image.close();
         auto format = [&] {
             QProcess proc;
-            proc.start("/usr/sbin/cryptsetup", {"luksFormat", "--type", type, "--uuid", v.uuid,
+            proc.start(cryptsetup, {"luksFormat", "--type", type, "--uuid", v.uuid,
                        "--batch-mode", "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000", "--key-file", "-", v.path});
             proc.write("one");
             proc.closeWriteChannel();
@@ -117,7 +125,7 @@ private Q_SLOTS:
         strcpy(later.current, keys.replacement);
         auto check = [&](const char *pass, int expected) {
             QProcess proc;
-            proc.start("/usr/sbin/cryptsetup", {"open", "--test-passphrase", "--key-file", "-", v.path});
+            proc.start(cryptsetup, {"open", "--test-passphrase", "--key-file", "-", v.path});
             proc.write(pass);
             proc.closeWriteChannel();
             QVERIFY(proc.waitForFinished() && proc.exitStatus() == QProcess::NormalExit);
@@ -172,7 +180,7 @@ private Q_SLOTS:
         QVERIFY(disk.open(QIODevice::WriteOnly) && disk.resize(64 * 1024 * 1024));
         disk.close();
         QProcess format;
-        format.start("/usr/sbin/cryptsetup", {"luksFormat", "--type", "luks2", "--uuid", v.uuid,
+        format.start(cryptsetup, {"luksFormat", "--type", "luks2", "--uuid", v.uuid,
                      "--luks2-metadata-size", QString::number(size), "--batch-mode", "--pbkdf", "pbkdf2",
                      "--pbkdf-force-iterations", "1000", "--key-file", "-", v.path});
         format.write("one");
@@ -243,7 +251,7 @@ private Q_SLOTS:
         QVERIFY(image.open(QIODevice::WriteOnly) && image.resize(64 * 1024 * 1024));
         image.close();
         QProcess format;
-        format.start("/usr/sbin/cryptsetup", {"luksFormat", "--type", "luks2", "--uuid", volume.uuid,
+        format.start(cryptsetup, {"luksFormat", "--type", "luks2", "--uuid", volume.uuid,
                      "--batch-mode", "--key-size", "512", "--luks2-keyslots-size", "252k", "--pbkdf", "pbkdf2",
                      "--pbkdf-force-iterations", "1000", "--key-file", "-", volume.path});
         format.write("one");
@@ -270,7 +278,7 @@ private Q_SLOTS:
         QVERIFY(file.open(QIODevice::WriteOnly) && file.resize(64 * 1024 * 1024));
         file.close();
         QProcess format;
-        format.start("/usr/sbin/cryptsetup", {"luksFormat", "--type", "luks2", "--uuid", v.uuid,
+        format.start(cryptsetup, {"luksFormat", "--type", "luks2", "--uuid", v.uuid,
                      "--batch-mode", "--pbkdf", "pbkdf2", "--pbkdf-force-iterations", "1000", "--key-file", "-", v.path});
         format.write("one");
         format.closeWriteChannel();
@@ -361,7 +369,7 @@ private Q_SLOTS:
         QVERIFY(inspect().isEmpty());
         auto run = [&](QStringList args, QByteArray key) {
             QProcess process;
-            process.start("/usr/sbin/cryptsetup", args + QStringList{"--key-file", "-", volume.path});
+            process.start(cryptsetup, args + QStringList{"--key-file", "-", volume.path});
             process.write(key);
             process.closeWriteChannel();
             return process.waitForFinished(90000) && process.exitStatus() == QProcess::NormalExit && !process.exitCode();

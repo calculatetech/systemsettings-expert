@@ -385,9 +385,20 @@ void Probe::readBootFlags(Evidence &e, const QString &root)
         e.secureBoot = 1;
 }
 
+QString storageTool(const QString &path)
+{
+    const auto program = "/usr" + path;
+    return QFileInfo(program).isExecutable() ? program : path;
+}
+
 QString btrfsTool()
 {
-    return QFileInfo("/usr/bin/btrfs").isExecutable() ? "/usr/bin/btrfs" : "/usr/sbin/btrfs";
+    return QFileInfo("/usr/bin/btrfs").isExecutable() ? "/usr/bin/btrfs" : storageTool("/sbin/btrfs");
+}
+
+QString btrfsRestorecon()
+{
+    return QFileInfo::exists("/sys/fs/selinux/enforce") ? storageTool("/sbin/restorecon") : QString();
 }
 
 QString btrfsIssue(const QString &path)
@@ -427,7 +438,7 @@ Evidence Probe::collect() const
 {
     Evidence e = activity();
     // Override lsblk's implicit exclusion of RAM disks, which can be active swap.
-    e.blocks = run("/usr/bin/lsblk", {"--json", "--paths", "--bytes", "--tree", "--exclude", "0", "--output",
+    e.blocks = run(storageTool("/bin/lsblk"), {"--json", "--paths", "--bytes", "--tree", "--exclude", "0", "--output",
                                      "NAME,KNAME,TYPE,FSTYPE,UUID,PARTUUID,LABEL,PARTLABEL,MAJ:MIN,MOUNTPOINTS,SIZE,START,PTTYPE"});
     e.fstab = readFile("/etc/fstab");
     e.crypttab = readFile("/etc/crypttab", true);

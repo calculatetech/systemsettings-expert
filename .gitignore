@@ -10,3 +10,6 @@
 /debian/tmp/
 /debian/kcm-*/
 /debian/plasma-system-extensions*/
+/packaging/pkg/
+/packaging/src/
+/packaging/*.pkg.tar.*

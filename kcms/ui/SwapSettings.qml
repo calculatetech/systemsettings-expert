@@ -117,7 +117,7 @@ ColumnLayout {
     }
     Note {
         visible: !kcm.installed
-        text: i18nd("plasma-system-extensions", "Preview only. Install plasma-system-extensions-service to apply changes.")
+        text: i18nd("plasma-system-extensions", "Preview only. Install the Plasma System Extensions service to apply changes.")
     }
     ColumnLayout {
         visible: tabs.currentIndex === 1

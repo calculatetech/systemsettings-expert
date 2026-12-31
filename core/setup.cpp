@@ -121,6 +121,7 @@ void probeSetup(Evidence &e)
     e.rootIdentity = identity(base) + ":" + storage.device();
     e.freeBytes = storage.bytesAvailable();
     const bool btrfs = e.rootFs == "btrfs";
+    const auto restorecon = btrfs ? btrfsRestorecon() : QString();
     e.newPath = QDir(base).filePath(btrfs ? "pse-swap/swapfile" : "pse.swap");
     const QFileInfo slot(btrfs ? QFileInfo(e.newPath).path() : e.newPath);
     if (!storage.isReady() || storage.isReadOnly() || storage.rootPath() != base || identity(base).isEmpty()
@@ -129,8 +130,12 @@ void probeSetup(Evidence &e)
         e.fileIssue = i18n("A writable ext4, XFS or Btrfs filesystem is required at %1.", base);
     } else if (slot.exists() || slot.isSymLink())
         e.fileIssue = i18n("The reserved location is already in use.");
-    else if (!QFileInfo(btrfs ? btrfsTool() : "/usr/sbin/mkswap").isExecutable())
-        e.fileIssue = btrfs ? i18n("Install btrfs-progs.") : i18n("Install util-linux.");
+    else if (btrfs && !QFileInfo(btrfsTool()).isExecutable())
+        e.fileIssue = i18n("Install btrfs-progs.");
+    else if ((!btrfs || !restorecon.isEmpty()) && !QFileInfo(storageTool("/sbin/mkswap")).isExecutable())
+        e.fileIssue = i18n("Install util-linux.");
+    else if (!restorecon.isEmpty() && !QFileInfo(restorecon).isExecutable())
+        e.fileIssue = i18n("Install policycoreutils to label the swap directory.");
     else if (btrfs)
         e.fileIssue = btrfsIssue(base);
     QFile fstab("/etc/fstab");

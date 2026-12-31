@@ -1359,6 +1359,10 @@ private Q_SLOTS:
         QVERIFY(QFile::setPermissions(privateDir.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
         refresh();
         QVERIFY(!memory.contains(hidden) && !sleep.contains(hidden));
+        QVERIFY(QFile::remove(hidden));
+        refresh();
+        QCOMPARE(field(memory, hidden, "Activity"), "Inactive");
+        QVERIFY(!sleep.contains(hidden + " — Permission denied"));
         e.swaps.text = "Filename Type Size Used Priority\n/swapfile file 1024 0 -2\n";
         e.fstab.text = "PARTLABEL=swap-part none swap noauto\nUUID=missing none swap\n/swapfile none swap";
         refresh();

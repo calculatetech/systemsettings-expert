@@ -463,6 +463,12 @@ msgstr "Installieren Sie btrfs-progs."
 msgid "Install util-linux."
 msgstr "Installieren Sie util-linux."
 
+msgid "Install policycoreutils to label the swap directory."
+msgstr "Installieren Sie policycoreutils, um den SELinux-Kontext des Auslagerungsverzeichnisses festzulegen."
+
+msgid "Could not set SELinux labels for swap. Check policycoreutils and SELinux support in util-linux. Previous settings were retained."
+msgstr "Die SELinux-Kontexte für den Auslagerungsspeicher konnten nicht festgelegt werden. Prüfen Sie policycoreutils und die SELinux-Unterstützung in util-linux. Die bisherigen Einstellungen bleiben erhalten."
+
 msgid "Startup settings changed. Refresh and try again."
 msgstr "Die Starteinstellungen haben sich geändert. Aktualisieren Sie die Ansicht und versuchen Sie es erneut."
 
@@ -655,8 +661,8 @@ msgstr "Der Kernel bietet keinen Ruhezustand an."
 msgid "Enable a single disk swap area at startup large enough for RAM in Virtual Memory."
 msgstr "Aktivieren Sie unter „Virtueller Speicher“ beim Systemstart einen Auslagerungsbereich, der den gesamten Arbeitsspeicher aufnehmen kann."
 
-msgid "Preview only. Install plasma-system-extensions-service to apply changes."
-msgstr "Nur Vorschau. Installieren Sie plasma-system-extensions-service, um Änderungen zu übernehmen."
+msgid "Preview only. Install the Plasma System Extensions service to apply changes."
+msgstr "Nur Vorschau. Installieren Sie den Dienst von Plasma System Extensions, um Änderungen zu übernehmen."
 
 msgid "Configured target %1 · Page offset %2"
 msgstr "Eingerichtetes Ziel %1 · Seitenversatz %2"
@@ -1090,8 +1096,8 @@ msgstr "Ergebnisse mit Administratorrechten. Wählen Sie „Aktualisieren“, um
 msgid "Authorization denied. The previous results are still shown."
 msgstr "Autorisierung verweigert. Die bisherigen Ergebnisse werden weiterhin angezeigt."
 
-msgid "Cannot check as administrator. Make sure plasma-system-extensions-service is installed and up to date."
-msgstr "Prüfung mit Administratorrechten fehlgeschlagen. Stellen Sie sicher, dass plasma-system-extensions-service installiert und aktuell ist."
+msgid "Cannot check as administrator. Make sure the Plasma System Extensions service is installed and up to date."
+msgstr "Prüfung mit Administratorrechten fehlgeschlagen. Stellen Sie sicher, dass der Dienst von Plasma System Extensions installiert und aktuell ist."
 
 msgid "Label"
 msgstr "Bezeichnung"

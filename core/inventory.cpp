@@ -7,6 +7,7 @@
 #include <QDBusMessage>
 #include <QDBusReply>
 #include <QDir>
+#include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -15,7 +16,8 @@
 #include <QSet>
 #include <QtConcurrentRun>
 #include <algorithm>
-#include <filesystem>
+#include <cerrno>
+#include <sys/stat.h>
 
 namespace {
 QStringList fields(QString text)
@@ -322,14 +324,20 @@ void configuredSwap(Snapshot &s)
     const auto &e = s.evidence;
     auto configuredArea = [&](const QString &spec) -> Swap & {
         if (!s.swaps.contains(spec) && isSwapFilePath(spec)) {
-            const auto path = QFileInfo(spec).filesystemFilePath();
+            const auto path = QFile::encodeName(spec);
             QString failure;
             for (auto &area : s.swaps) {
-                std::error_code error;
-                if (area.file && std::filesystem::equivalent(path, QFileInfo(area.path).filesystemFilePath(), error))
+                if (!area.file)
+                    continue;
+                // Some libstdc++ builds discard EACCES in filesystem::equivalent.
+                const auto other = QFile::encodeName(area.path);
+                struct stat entry, known;
+                if (::stat(path.constData(), &entry) || ::stat(other.constData(), &known)) {
+                    if (errno != ENOENT)
+                        failure = errno == EACCES || errno == EPERM ? i18n("Permission denied") : i18n("Cannot read this source");
+                } else if (entry.st_dev == known.st_dev && entry.st_ino == known.st_ino) {
                     return area;
-                if (error && error != std::errc::no_such_file_or_directory)
-                    failure = error == std::errc::permission_denied ? i18n("Permission denied") : i18n("Cannot read this source");
+                }
             }
             if (!failure.isEmpty()) {
                 auto &area = s.area(spec);
@@ -747,7 +755,7 @@ void Inventory::refresh(bool administrator)
         Result result;
         for (const auto page : {"virtualmemory", "hibernation", "diskencryption", "tpm"}) {
             if (!view[page].isArray() || !view["setup"].isObject())
-                return {.error = i18n("Cannot check as administrator. Make sure plasma-system-extensions-service is installed and up to date.")};
+                return {.error = i18n("Cannot check as administrator. Make sure the Plasma System Extensions service is installed and up to date.")};
             result.pages[page] = view[page].toArray().toVariantList();
         }
         result.setup = view["setup"].toObject().toVariantMap();

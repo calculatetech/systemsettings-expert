@@ -7,9 +7,11 @@
 - **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
 - **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
 - **Disk Encryption** shows where each encrypted drive is mounted. Add a security key, make a recovery key or set a data drive to unlock when Linux starts.
-- **Trusted Platform Module** can unlock your system drive at startup or open a data drive. Keep the default PIN for a second check.
+- **Trusted Platform Module** can unlock a supported system drive at startup or open a data drive. Leave the PIN option on to require a PIN you choose.
 
-**0.9 is a testing build.** Without the system service, you can explore the controls and preview changes. With the service installed, Apply requests administrator authorization and can change real storage and startup settings. Use a disposable machine for write tests.
+**Try 1.0.0-rc.1** on a spare machine. [Choose a package for your Plasma 6 desktop](docs/installation.md) or [preview the pages from a build](#try-the-pages-without-installing-them). With the system service installed, **Apply** requests administrator authorization and can change storage and startup settings.
+
+Build a DEB for Debian or Ubuntu, an RPM for Fedora, openSUSE or OpenMandriva, or a native package for Arch and CachyOS. On Kinoite, install the matching Fedora RPM as a layer. The [support matrix](docs/installation.md#choose-a-build) also covers source builds and other image-based desktops.
 
 Four searchable Plasma 6 pages share the same inventory. Each works independently. If your computer has working swap but cannot hibernate, check whether it uses only zram. That keeps data in compressed RAM, which loses its contents when power goes off.
 
@@ -25,7 +27,7 @@ On some UEFI systems, Linux picks the swap area when you hibernate. If the page 
 
 Open **Hibernation** to check Secure Boot, kernel lockdown and the sleep states your kernel offers. Secure Boot alone does not tell you whether hibernation works. If lockdown blocks it, a larger swap file will not help. Open **Power Management** to choose Sleep for short breaks. Save your work and shut down before the battery runs out.
 
-A patched kernel can offer hibernation even under lockdown. The page checks for disk sleep and a usable hibernation mode. Leave Secure Boot on. Check with your distribution about protection for saved memory.
+A patched kernel can offer hibernation even under lockdown. The page checks for disk sleep and a usable hibernation mode. [A guest with Secure Boot and lockdown enabled resumed successfully](docs/testing.md#secure-boot-and-kernel-lockdown). Leave Secure Boot on and check with your distribution about protection for saved memory.
 
 ## When a swap file moves
 
@@ -106,7 +108,7 @@ Press **F5** to refresh or **Page Up** and **Page Down** to scroll. The pages ar
 
 ## Try the pages without installing them
 
-On a Debian 13 Plasma desktop, run these commands from the repository root. Only the dependencies need administrator access.
+On Debian 13 or Kubuntu 26.04, run these commands from the repository root. Only the dependencies need administrator access. Leave the service uninstalled for a preview without administrator actions.
 
 ```sh
 sudo apt-get update
