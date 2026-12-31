@@ -4,7 +4,13 @@
 #include "credentials.h"
 #include <KLocalizedString>
 #include <QApplication>
+#include <QButtonGroup>
 #include <QComboBox>
+#include <QRadioButton>
+#include <QScreen>
+#include <QScrollArea>
+#include <QStyle>
+#include <QTabBar>
 #include <QDBusConnection>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
@@ -370,7 +376,27 @@ void manageCredentials(const QString &path, const QString &number, const QString
         return driveUnlock(path, number, uuid, info, method);
     QDialog dialog(QApplication::activeWindow());
     dialog.setWindowTitle(i18n("Manage Encryption"));
-    QFormLayout form(&dialog);
+    dialog.setMinimumWidth(qMax(540, dialog.fontMetrics().horizontalAdvance(QString(64, '0'))));
+    QVBoxLayout layout(&dialog);
+    QScrollArea area;
+    area.setFrameShape(QFrame::NoFrame);
+    area.setWidgetResizable(true);
+    auto *content = new QWidget;
+    area.setWidget(content);
+    layout.addWidget(&area);
+    QFormLayout form(content);
+    form.setContentsMargins(0, 0, 0, 0);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout.addWidget(&buttons);
+    const auto fit = [&] {
+        const auto margins = layout.contentsMargins();
+        const int width = dialog.isVisible() ? dialog.width() : dialog.minimumWidth();
+        const int height = form.totalHeightForWidth(width - margins.left() - margins.right())
+            + margins.top() + margins.bottom() + layout.spacing() + buttons.sizeHint().height();
+        dialog.resize(width, qMin(height, dialog.screen()->availableGeometry().height() * 9 / 10));
+    };
+    form.setFieldGrowthPolicy(QFormLayout::AllNonFixedFieldsGrow);
+    form.setRowWrapPolicy(QFormLayout::WrapLongRows);
     const auto usable = info["usable"].toStringList();
     const auto available = info["available"].toStringList();
     const auto reserved = info["reserved"].toStringList();
@@ -381,22 +407,28 @@ void manageCredentials(const QString &path, const QString &number, const QString
     details.setToolButtonStyle(Qt::ToolButtonTextBesideIcon);
     details.setArrowType(Qt::RightArrow);
     details.setCheckable(true);
-    auto detail = [&](QString title, QString value) {
-        auto *label = new QLabel(value, &dialog);
+    auto valueLabel = [&](const QString &value) {
+        auto *label = new QLabel(value, content);
         label->setTextFormat(Qt::PlainText);
         label->setWordWrap(true);
         label->setTextInteractionFlags(Qt::TextSelectableByMouse | Qt::TextSelectableByKeyboard);
-        form.addRow(title, label);
+        return label;
     };
-    detail(i18n("Volume"), path);
-    form.addRow(&details);
+    auto *volume = new QHBoxLayout;
+    volume->addWidget(new QLabel(i18n("Volume"), content));
+    volume->addWidget(valueLabel(path), 1);
+    volume->addWidget(&details);
+    form.addRow(volume);
+    auto detail = [&](const QString &title, const QString &value) {
+        form.addRow(title, valueLabel(value));
+    };
     const int first = form.rowCount();
     detail(i18n("UUID"), uuid);
     detail(i18n("Encryption"), i18n("%1 · %2 · %3 bits", info["version"].toString(), info["cipher"].toString(), info["bits"].toInt()));
     detail(i18n("Passphrase slots"), usable.isEmpty() ? i18n("None") : usable.join(", "));
     detail(i18n("Free slots"), available.isEmpty() ? i18n("None") : available.join(", "));
     if (!reserved.isEmpty()) {
-        auto *list = new QPlainTextEdit(&dialog);
+        auto *list = new QPlainTextEdit(content);
         list->setReadOnly(true);
         list->setAccessibleName(i18n("Reserved"));
         list->setPlainText(reserved.join("\n"));
@@ -409,7 +441,7 @@ void manageCredentials(const QString &path, const QString &number, const QString
         details.setArrowType(show ? Qt::DownArrow : Qt::RightArrow);
         for (int i = first; i < end; ++i)
             form.setRowVisible(i, show);
-        dialog.adjustSize();
+        fit();
     };
     QObject::connect(&details, &QToolButton::toggled, expand);
     expand(false);
@@ -419,13 +451,30 @@ void manageCredentials(const QString &path, const QString &number, const QString
         detail(i18n("Startup"), candidates.isEmpty()
             ? i18n("This volume contains boot files. No slot matches the supported GRUB settings. New passphrases may only work in Linux.")
             : i18n("Slots matching GRUB settings are %1. New passphrases use PBKDF2. Choose up to 254 printable ASCII characters you can type at startup.", candidates.join(", ")));
-    if (!retire && !usable.isEmpty() && (info["pinned"].toBool() || !candidates.isEmpty()))
-        detail(i18n("Recovery"), info["pinned"].toBool() ? i18n("Startup may require a fixed slot. Only verification and additions are available.")
-               : i18n("You need two independent passphrases to change or remove one."));
     const auto backups = info["backups"].toStringList();
     const bool restore = !backups.isEmpty() && info["offline"].toBool();
-    if (!backups.isEmpty() && !restore)
-        detail(i18n("Header backup"), i18n("Restore requires a closed secondary disk without startup dependencies."));
+    QTabBar tabs;
+    const int recoveryTab = tabs.addTab(i18n("Recovery"));
+    const int passphraseTab = tabs.addTab(i18n("Passphrase"));
+    const int backupTab = tabs.addTab(i18n("Backup"));
+    tabs.setCurrentIndex(usable.isEmpty() && restore ? backupTab : passphraseTab);
+    QToolButton help;
+    help.setIcon(QIcon::fromTheme("help-contextual", dialog.style()->standardIcon(QStyle::SP_MessageBoxQuestion)));
+    help.setCheckable(true);
+    auto *heading = new QHBoxLayout;
+    heading->addWidget(&tabs, 1);
+    heading->addWidget(&help);
+    form.addRow(heading);
+    QLabel summary, explanation;
+    for (auto *label : {&summary, &explanation}) {
+        label->setWordWrap(true);
+        form.addRow(label);
+    }
+    QObject::connect(&help, &QToolButton::toggled, [&](bool show) {
+        form.setRowVisible(&explanation, show);
+        fit();
+    });
+    const int mounting = form.rowCount();
     if (info["toggle"] == "start" && info["newKey"].toBool() && available.isEmpty())
         detail(i18n("Automatic mounting"), i18n("A free slot is required for the startup key."));
     else if (info["toggle"] == "start")
@@ -434,39 +483,37 @@ void manageCredentials(const QString &path, const QString &number, const QString
         detail(i18n("Automatic mounting"), i18n("On"));
     else if (!info["startup"].toString().isEmpty())
         detail(i18n("Automatic mounting"), info["startup"].toString());
-    if (usable.isEmpty() && !restore) {
-        detail(i18n("Passphrase slots"), i18n("No ordinary passphrase slots are available."));
-        QDialogButtonBox close(QDialogButtonBox::Close);
-        form.addRow(&close);
-        QObject::connect(&close, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
-        dialog.exec();
-        return;
-    }
-    QComboBox action, slot, survivor;
-    if (!usable.isEmpty())
-        action.addItem(i18n("Verify passphrase"), "verify");
-    if (!usable.isEmpty() && !available.isEmpty()) {
-        action.addItem(i18n("Add passphrase"), "add");
-        action.addItem(i18n("Generate recovery key…"), "generate");
-        if (retire)
-            action.addItem(i18n("Change passphrase"), "change");
-    }
-    if (retire)
-        action.addItem(i18n("Remove passphrase"), "remove");
+    const int afterMounting = form.rowCount();
+    QButtonGroup choices[3];
+    auto addAction = [&](int page, const QString &text, const QString &op) {
+        auto *button = new QRadioButton(text, content);
+        button->setObjectName(op);
+        choices[page].addButton(button);
+        form.addRow(button);
+    };
     if (!usable.isEmpty()) {
-        action.addItem(i18n("Back up header"), "backup");
+        addAction(passphraseTab, i18n("Verify passphrase"), "verify");
+        if (!available.isEmpty()) {
+            addAction(recoveryTab, i18n("Generate recovery key…"), "generate");
+            addAction(passphraseTab, i18n("Add passphrase"), "add");
+            if (retire)
+                addAction(passphraseTab, i18n("Change passphrase"), "change");
+        }
+        if (retire)
+            addAction(passphraseTab, i18n("Remove passphrase"), "remove");
         if (info["toggle"] == "start" && (!info["newKey"].toBool() || !available.isEmpty()))
-            action.addItem(i18n("Enable automatic mounting"), "start");
+            addAction(passphraseTab, i18n("Enable automatic mounting"), "start");
         if (info["toggle"] == "stop")
-            action.addItem(i18n("Disable automatic mounting"), "stop");
+            addAction(passphraseTab, i18n("Disable automatic mounting"), "stop");
+        addAction(backupTab, i18n("Back up header"), "backup");
     }
     if (restore)
-        action.addItem(i18n("Restore header…"), "restore");
+        addAction(backupTab, i18n("Restore header…"), "restore");
+    QComboBox slot, survivor;
     QComboBox archive;
     for (const auto &id : backups)
         archive.addItem(id.left(16), id);
     slot.addItems(usable);
-    form.addRow(i18n("&Action"), &action);
     form.addRow(i18n("&Current slot"), &slot);
     form.addRow(i18n("Backup (newest first)"), &archive);
     QLineEdit current, recovery, replacement, confirm;
@@ -480,14 +527,19 @@ void manageCredentials(const QString &path, const QString &number, const QString
     QLabel warning(i18n("Choose a current slot that leaves a different GRUB recovery slot, or add a spare passphrase first."));
     warning.setWordWrap(true);
     form.addRow(&warning);
-    QDialogButtonBox buttons(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
-    form.addRow(&buttons);
+    auto *submit = buttons.button(QDialogButtonBox::Ok);
+    QString op;
     const auto update = [&] {
-        const auto op = action.currentData().toString();
+        auto *action = choices[tabs.currentIndex()].checkedButton();
+        op = action ? action->objectName() : QString();
+        submit->setVisible(action);
+        if (action)
+            submit->setText(action->text());
+        form.setRowVisible(&current, action);
         const bool keep = op == "change" || op == "remove";
         const bool add = op == "change" || op == "add";
         form.setRowVisible(&archive, op == "restore");
-        form.setRowVisible(&slot, op != "restore" && (usable.size() > 1 || keep));
+        form.setRowVisible(&slot, action && op != "restore" && (usable.size() > 1 || keep));
         static_cast<QLabel *>(form.labelForField(&current))->setText(op == "restore" ? i18n("Backup &passphrase") : i18n("Current &passphrase"));
         survivor.clear();
         for (const auto &n : candidates)
@@ -495,23 +547,77 @@ void manageCredentials(const QString &path, const QString &number, const QString
                 survivor.addItem(n);
         const bool blocked = keep && !survivor.count();
         form.setRowVisible(&warning, blocked);
-        buttons.button(QDialogButtonBox::Ok)->setEnabled(!blocked);
+        submit->setEnabled(action && !blocked);
         form.setRowVisible(&survivor, keep);
         form.setRowVisible(&recovery, keep);
         form.setRowVisible(&replacement, add);
         form.setRowVisible(&confirm, add);
-        buttons.button(QDialogButtonBox::Ok)->setText(action.currentText());
         for (auto *field : {&current, &recovery, &replacement, &confirm})
             field->clear();
-        dialog.adjustSize();
+        fit();
     };
     QObject::connect(&archive, &QComboBox::currentIndexChanged, &current, &QLineEdit::clear);
     QObject::connect(&slot, &QComboBox::currentIndexChanged, update);
-    QObject::connect(&action, &QComboBox::currentIndexChanged, update);
+    const auto selectTab = [&](int page) {
+        help.setChecked(false);
+        const auto title = i18n("Help for %1", tabs.tabText(page));
+        help.setToolTip(title);
+        help.setAccessibleName(title);
+        form.setRowVisible(&explanation, false);
+        for (int row = mounting; row < afterMounting; ++row)
+            form.setRowVisible(row, page == passphraseTab);
+        QString note;
+        if (page == recoveryTab) {
+            note = i18n("A recovery key unlocks this drive if you forget your passphrase. Your current passphrase still works.");
+            if (available.isEmpty())
+                note += "\n" + i18n("There is no free slot for a recovery key.");
+            explanation.setText(i18n("If you have only one way to unlock this drive, we recommend a recovery key. "
+                                     "Enter it at the disk passphrase prompt, even if automatic unlock fails. "
+                                     "Keep the key away from the drive. Anyone with the key can unlock it."));
+        } else if (page == passphraseTab) {
+            if (info["pinned"].toBool())
+                note = i18n("Startup may depend on a specific slot, so you cannot change or remove passphrases here.");
+            else if (available.isEmpty())
+                note = i18n("There is no free slot to add or change a passphrase.");
+            else if (!retire && !candidates.isEmpty())
+                note = i18n("To avoid losing access, add a second passphrase or a recovery key before changing or removing this passphrase.");
+            explanation.setText(i18n("Each slot holds one unlock method. You can test a passphrase without opening the drive. "
+                                     "Adding a passphrase keeps the old one. Changing it tests the new one before removing the old one. "
+                                     "To change or remove one, you also need a different working passphrase or recovery key."));
+        } else {
+            note = i18n("A header backup saves the encryption settings for this drive. It does not copy your files.");
+            if (!backups.isEmpty() && !restore)
+                note += "\n" + i18n("Restore requires a closed secondary disk without startup dependencies.");
+            explanation.setText(i18n("Back up the header before changing unlock methods. Keep the backup private. "
+                                     "Restore the header to return to the saved set of keys. Older passphrases can work again. Keys added since the backup will stop working."));
+        }
+        if (usable.isEmpty() && !(page == backupTab && restore))
+            note = i18n("No ordinary passphrase slots are available.") + (page == backupTab ? "\n" + note : QString());
+        summary.setText(note);
+        form.setRowVisible(&summary, !note.isEmpty());
+        for (int i = 0; i < tabs.count(); ++i) {
+            const auto actions = choices[i].buttons();
+            for (auto *button : actions)
+                form.setRowVisible(button, i == page && actions.size() > 1);
+        }
+        const auto actions = choices[page].buttons();
+        if (actions.isEmpty() || actions.first()->isChecked())
+            update();
+        else
+            actions.first()->setChecked(true);
+    };
+    for (auto &group : choices)
+        QObject::connect(&group, &QButtonGroup::buttonToggled, [&](QAbstractButton *, bool checked) {
+            if (checked)
+                update();
+        });
+    QObject::connect(&tabs, &QTabBar::currentChanged, selectTab);
     QObject::connect(&survivor, &QComboBox::currentIndexChanged, &recovery, &QLineEdit::clear);
     QObject::connect(&buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     QDBusUnixFileDescriptor packet;
     QObject::connect(&buttons, &QDialogButtonBox::accepted, [&] {
+        if (!submit->isEnabled())
+            return;
         if (replacement.text() != confirm.text()) {
             QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("The new passphrases do not match."));
             return;
@@ -527,21 +633,20 @@ void manageCredentials(const QString &path, const QString &number, const QString
                                slot.currentText(), uuid, survivor.currentText());
             if (replacement.isVisible())
                 review.prepend(i18n("The new passphrase will be verified in slot %1 first.", available.first()) + "\n");
-            if (QMessageBox::warning(&dialog, action.currentText(), review, QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
+            if (QMessageBox::warning(&dialog, submit->text(), review, QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
                 return;
         }
-        const auto op = action.currentData().toString();
         if (op == "generate" && !saveRecovery(&dialog, keys))
             return;
         if (op == "restore") {
             const auto id = archive.currentData().toString().toLatin1();
-            if (id.size() != 64 || QMessageBox::warning(&dialog, action.currentText(),
+            if (id.size() != 64 || QMessageBox::warning(&dialog, submit->text(),
                 i18n("Replace the header on %1 (%2) with backup %3? This removes newer keys and can reactivate old ones. Keep the disk closed.", path, uuid, QString::fromLatin1(id)),
                 QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
                 return;
             memcpy(keys.replacement, id.constData(), 64);
         }
-        if ((op == "start" || op == "stop") && QMessageBox::warning(&dialog, action.currentText(),
+        if ((op == "start" || op == "stop") && QMessageBox::warning(&dialog, submit->text(),
                 info["startup"].toString(), QMessageBox::Ok | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Ok)
             return;
         packet = sendKeys(keys);
@@ -551,16 +656,15 @@ void manageCredentials(const QString &path, const QString &number, const QString
         }
         QMessageBox::warning(&dialog, dialog.windowTitle(), i18n("Cannot send the passphrases. No changes were made."));
     });
-    update();
+    selectTab(tabs.currentIndex());
     current.setFocus();
     if (!dialog.exec())
         return;
-    const auto op = action.currentData().toString();
     for (auto *field : {&current, &recovery, &replacement, &confirm})
         field->clear();
     const auto result = request<QString>("Credential", {number, uuid, info["stamp"], op == "generate" ? QString("add") : op, slot.currentText().toInt(),
                                          op == "change" || op == "remove" ? survivor.currentText().toInt() : -1,
                                          QVariant::fromValue(packet)});
     if (!result.isEmpty())
-        QMessageBox::information(dialog.parentWidget(), action.currentText(), result);
+        QMessageBox::information(dialog.parentWidget(), submit->text(), result);
 }

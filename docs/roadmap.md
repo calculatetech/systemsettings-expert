@@ -26,6 +26,7 @@ No task is declined.
 
 ## Completed
 
+- ✅ **PSE-012 · Make encryption easier to manage.** Choose Recovery, Passphrase or Backup in Manage Encryption. Open help for each section to see what changes and when to use it.
 - ✅ **PSE-011 · Simplify storage settings and keep zswap preferences across restarts.** Compare swap methods, edit a new swap file and [set zswap now or at startup](testing.md#test-zswap-at-startup). See hibernation availability at a glance and find each TPM unlock action beside its mount point.
 - ✅ **PSE-010 · 1.0.0-rc.1 · Prepare a release candidate.** [Choose an installation method](installation.md) for a Plasma 6 desktop. The [test results](testing.md#what-the-checks-showed) cover independent Debian pages, package upgrades, removal and image-based deployment.
 - ✅ **PSE-009 · 0.9 · Broaden support.** Keep the main controls visible and move details out of the way. Use FIDO2 keys or a firmware check for TPM unlock on a data drive. Manage swap on writable storage under `/var`, detect automatic EFI resume and recognize patched kernels that offer hibernation under lockdown. [Tests](testing.md#what-the-checks-showed) cover recovery, external settings and Kubuntu 26.04.

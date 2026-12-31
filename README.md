@@ -77,11 +77,11 @@ Setup needs [systemd-cryptenroll](https://manpages.debian.org/trixie/systemd-cry
 
 ## Manage an encrypted drive
 
-Go to **Security & Privacy → Disk Encryption**. Find your drive by its label, size and mount points. **Show details** reveals the devices behind it. Choose **Manage encryption…** and authorize inspection. Open **Technical details** to check the UUID and key slots. A slot is a numbered place where LUKS stores an unlock method. **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
+Go to **Security & Privacy → Disk Encryption**. Find your drive by its label, size and mount points. **Show details** reveals the devices behind it. Choose **Manage encryption…** and authorize inspection. The help icon beside the tabs explains the selected section. Open **Technical details** to see the UUID and key slots. A slot is a numbered place where LUKS stores an unlock method. Under **Passphrase**, **Verify passphrase** checks the selected slot, including credentials you set up elsewhere.
 
 LUKS2 keeps two copies of its header. When you open **Manage encryption…** or check a passphrase, cryptsetup may automatically repair a damaged copy. Disk Encryption tells you when it confirms a repair. If the repair changed the settings you reviewed, reopen the dialog before trying again.
 
-With only one passphrase, choose **Add passphrase** first and keep the spare somewhere safe. To change or remove a passphrase, enter it and a different working passphrase for a second slot. A change puts the new passphrase in a free slot and verifies it before removing the old one. Slots linked to hardware tokens stay protected.
+If you have only one passphrase, add a spare or create a recovery key first. To change or remove a passphrase, enter it and a different working passphrase for a second slot. A change puts the new passphrase in a free slot and verifies it before removing the old one. Slots linked to hardware tokens stay protected.
 
 If boot files are encrypted, check **Startup** in the dialog. On a standard GRUB setup, pick a recovery slot that GRUB can use. Try the spare at the boot prompt before retiring the original. GRUB can take longer than Linux to check a passphrase.
 
@@ -89,13 +89,15 @@ If boot files are encrypted, check **Startup** in the dialog. On a standard GRUB
 
 ### Prepare for recovery
 
-Choose **Generate recovery key…** to make a spare passphrase. Save a private copy away from the drive. After enrollment, use **Verify passphrase** to check the saved copy. A printer or print queue may retain it.
+If your passphrase is your only way in, we recommend a recovery key. Choose **Recovery → Generate recovery key…**. This adds a spare and keeps your current passphrase. If you forget it or automatic unlock fails, type the key at the disk passphrase prompt.
 
-**Back up header** saves the information LUKS needs to unlock the disk. It does not copy your files. Protect the backup because old passphrases may still work with it. **Restore header…** replaces the current keys with the saved ones. It requires a closed secondary disk, a readable matching header and a working passphrase from the backup.
+Anyone with the key can unlock the drive. Keep a private copy away from it. After the service confirms the addition, use **Passphrase → Verify passphrase** to test the saved copy. A printer or print queue may retain it.
+
+**Backup → Back up header** saves the information LUKS needs to unlock the disk. It does not copy your files. Protect the backup because old passphrases may still work with it. **Restore header…** replaces the current keys with the saved ones. It requires a closed secondary disk, a readable matching header and a working passphrase from the backup.
 
 ### Mount a data drive at startup
 
-Unlock the secondary ext4 drive first. Choose **Enable automatic mounting** and review the proposed mount point. Linux keeps a separate key on your encrypted system drive and can start without the data drive attached. If setup stops after adding the key, reopen the dialog and confirm reuse. The service checks the saved key before trying again. Disabling automatic mounting keeps the key and leaves current mounts alone. See the [supported layouts and recovery steps](docs/testing.md#secondary-drives).
+Unlock the secondary ext4 drive first. Choose **Passphrase → Enable automatic mounting** and review the proposed mount point. Linux keeps a separate key on your encrypted system drive and can start without the data drive attached. If setup stops after adding the key, reopen the dialog and confirm reuse. The service checks the saved key before trying again. Disabling automatic mounting keeps the key and leaves current mounts alone. See the [supported layouts and recovery steps](docs/testing.md#secondary-drives).
 
 ## Find a page
 

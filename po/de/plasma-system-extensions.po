@@ -985,11 +985,41 @@ msgstr "Reserviert"
 msgid "Recovery"
 msgstr "Wiederherstellung"
 
-msgid "Startup may require a fixed slot. Only verification and additions are available."
-msgstr "Beim Start ist möglicherweise ein fester Platz vorgegeben. Sie können Passwörter nur prüfen und hinzufügen."
+msgid "Startup may depend on a specific slot, so you cannot change or remove passphrases here."
+msgstr "Der Systemstart benötigt möglicherweise einen bestimmten Platz. Daher können Sie hier keine Passwörter ändern oder entfernen."
 
-msgid "You need two independent passphrases to change or remove one."
-msgstr "Zum Ändern oder Entfernen benötigen Sie zwei unabhängige Passwörter."
+msgid "Passphrase"
+msgstr "Passwort"
+
+msgid "Backup"
+msgstr "Sicherung"
+
+msgid "Help for %1"
+msgstr "Hilfe zu %1"
+
+msgid "A recovery key unlocks this drive if you forget your passphrase. Your current passphrase still works."
+msgstr "Mit einem Wiederherstellungsschlüssel können Sie das Laufwerk entsperren, wenn Sie Ihr Passwort vergessen. Ihr bisheriges Passwort bleibt gültig."
+
+msgid "There is no free slot for a recovery key."
+msgstr "Für einen Wiederherstellungsschlüssel ist kein Platz frei."
+
+msgid "If you have only one way to unlock this drive, we recommend a recovery key. Enter it at the disk passphrase prompt, even if automatic unlock fails. Keep the key away from the drive. Anyone with the key can unlock it."
+msgstr "Wenn Sie das Laufwerk nur auf eine Weise entsperren können, empfehlen wir einen Wiederherstellungsschlüssel. Geben Sie ihn bei der Passwortabfrage für das Laufwerk ein, auch wenn das automatische Entsperren fehlschlägt. Bewahren Sie ihn getrennt auf. Jeder mit diesem Schlüssel kann das Laufwerk entsperren."
+
+msgid "There is no free slot to add or change a passphrase."
+msgstr "Zum Hinzufügen oder Ändern eines Passworts ist kein Platz frei."
+
+msgid "To avoid losing access, add a second passphrase or a recovery key before changing or removing this passphrase."
+msgstr "Fügen Sie vor dem Ändern oder Entfernen dieses Passworts ein zweites Passwort oder einen Wiederherstellungsschlüssel hinzu. So behalten Sie den Zugriff."
+
+msgid "Each slot holds one unlock method. You can test a passphrase without opening the drive. Adding a passphrase keeps the old one. Changing it tests the new one before removing the old one. To change or remove one, you also need a different working passphrase or recovery key."
+msgstr "Jeder Platz enthält eine Entsperrmethode. Sie können ein Passwort prüfen, ohne das Laufwerk zu öffnen. Beim Hinzufügen bleibt das alte Passwort gültig. Beim Ändern wird das neue Passwort geprüft, bevor das alte entfernt wird. Zum Ändern oder Entfernen brauchen Sie außerdem ein anderes gültiges Passwort oder einen Wiederherstellungsschlüssel."
+
+msgid "A header backup saves the encryption settings for this drive. It does not copy your files."
+msgstr "Eine Sicherung des Kopfbereichs enthält die Verschlüsselungseinstellungen für dieses Laufwerk. Ihre Dateien werden dabei nicht kopiert."
+
+msgid "Back up the header before changing unlock methods. Keep the backup private. Restore the header to return to the saved set of keys. Older passphrases can work again. Keys added since the backup will stop working."
+msgstr "Sichern Sie den Kopfbereich, bevor Sie die Entsperrmethoden ändern. Schützen Sie die Sicherung vor fremdem Zugriff. Stellen Sie den Kopfbereich wieder her, um zu den gesicherten Schlüsseln zurückzukehren. Ältere Passwörter können wieder funktionieren. Seit der Sicherung hinzugefügte Schlüssel verlieren ihre Gültigkeit."
 
 msgid "No ordinary passphrase slots are available."
 msgstr "Es stehen keine gewöhnlichen Passwortplätze zur Verfügung."
