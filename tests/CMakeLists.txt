@@ -5,7 +5,7 @@ find_package(Qt6 REQUIRED COMPONENTS Test Widgets)
 add_executable(inventory_test inventory_test.cpp)
 target_link_libraries(inventory_test PRIVATE psecore KF6::KCMUtilsQuick Qt6::Quick Qt6::Test Qt6::Widgets)
 add_dependencies(inventory_test kcm_virtualmemory kcm_hibernation kcm_diskencryption kcm_tpm)
-foreach(test IN ITEMS externalSleep automaticResume sleepSecurity sleepSettings swapStopSafety swapSetupControls swapOwnership swapStartup empty mixed ext4 ambiguous volatileSwap targets bootVolumes visibility disclosure devices inaccessible tpmEvidence)
+foreach(test IN ITEMS externalSleep automaticResume sleepSecurity sleepSettings swapStopSafety swapMethods swapSetupControls swapOwnership swapStartup empty mixed ext4 ambiguous volatileSwap targets bootVolumes visibility disclosure devices inaccessible tpmEvidence)
     add_test(NAME inventory_${test} COMMAND inventory_test ${test} WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR})
     set_tests_properties(inventory_${test} PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;LANG=C.UTF-8;LANGUAGE=C;QT_PLUGIN_PATH=${CMAKE_BINARY_DIR}/bin")

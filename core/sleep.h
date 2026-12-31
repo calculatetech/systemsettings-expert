@@ -5,6 +5,7 @@
 #include "snapshot.h"
 
 namespace Sleep {
+std::optional<bool> diskSupport(const Evidence &e);
 inline const QString grub = "/etc/default/grub.d/99-plasma-resume.cfg";
 inline const QString init = "/etc/initramfs-tools/conf.d/zz-plasma-resume";
 inline const QString policy = "/etc/systemd/sleep.conf.d/90-plasma.conf";

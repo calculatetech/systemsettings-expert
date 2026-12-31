@@ -9,7 +9,10 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QQmlComponent>
 #include <QQuickItem>
+#include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -147,6 +150,54 @@ private Q_SLOTS:
     void sleepSecurity()
     {
         auto &e = source.data;
+        auto availability = [&](const QString &expected) {
+            refresh(false);
+            const auto start = sleep.indexOf("Hibernation support");
+            QVERIFY(start >= 0 && !sleep.contains("logind CanHibernate"));
+            QCOMPARE(sleep.value(start + 1), "Availability");
+            QCOMPARE(sleep.value(start + 2), expected);
+        };
+        const auto empty = e.swaps.text;
+        e.logind.text = "yes";
+        availability("Unavailable");
+        e.swaps.text = empty + "/dev/zram0 partition 8192 0 10\n";
+        availability("Unavailable");
+        e.swaps.text = empty + "/missing file 8192 0 10\n";
+        availability("Unknown");
+        e.swaps.text = empty + "/dev/mapper/vg-swap partition 8192 0 10\n";
+        availability("Available");
+        const auto keys = e.crypttab;
+        e.crypttab = {{}, "Permission denied"};
+        availability("Unknown");
+        e.swaps.text += "/dev/vda2 partition 8192 0 8\n";
+        availability("Available");
+        e.crypttab = keys;
+        e.swaps.text = empty + "/dev/vda2 partition 8192 0 10\n";
+        availability("Available");
+        for (const auto &answer : {"no", "na", "inhibited"}) {
+            e.logind.text = answer;
+            availability("Unavailable");
+        }
+        e.logind = {{}, "Cannot contact systemd-logind"};
+        availability("Unknown");
+        e.logind.error = "Permission denied";
+        availability("Permission denied");
+        e.logind = {"challenge", {}};
+        availability("Available with authorization");
+        e.sleepModesError = "Permission denied";
+        availability("Permission denied");
+        e.sleepModesError = "Read failed";
+        availability("Unknown");
+        e.sleepModesError.clear();
+        e.lockdown.text = "none [integrity] confidentiality";
+        e.states.text = "freeze mem";
+        availability("Unavailable");
+        e.states.text += " disk";
+        availability("Available with authorization");
+        e.sleepModes.clear();
+        availability("Unavailable");
+        e.sleepModes = {"platform", "shutdown"};
+        e.swaps.text = empty;
         e.secureBoot = 1;
         e.lockdown.text = "[none] integrity confidentiality";
         e.newPath = "/fixture.swap";
@@ -815,6 +866,129 @@ private Q_SLOTS:
         QVERIFY(!enoughMemoryToStop("/b", e));
     }
 
+    void swapMethods()
+    {
+        auto &e = source.data;
+        const auto full = R"({"type":"disk","pttype":"gpt","size":4294967296,"children":[{"type":"part","start":2048,"size":4292870144}]})";
+        const auto disks = e.blocks.text;
+        e.blocks.text = R"({"blockdevices":[]})";
+        refresh();
+        auto &view = Inventory::instance().setup;
+        const auto status = [&](int index) { return view["methods"].toList().at(index).toMap()["available"]; };
+        QCOMPARE(view["methods"].toList().size(), 7);
+        for (int index : {1, 2, 4})
+            QCOMPARE(status(index), false);
+        for (int index : {0, 3, 5, 6})
+            QVERIFY(!status(index).isValid());
+        e.blocks.text = QString(R"({"blockdevices":[%1,%1,{"type":"disk","pttype":"gpt","size":1075838975}]})").arg(full);
+        e.newPath = "/fixture.swap";
+        e.freeBytes = (3LL << 30) - 1;
+        e.compression = 0;
+        refresh();
+        QCOMPARE(status(0), false);
+        QCOMPARE(status(3), false);
+        QCOMPARE(status(6), true);
+        ++e.freeBytes;
+        e.blocks.text.replace("1075838975", "1075838976");
+        e.zramManaged = true;
+        refresh();
+        QCOMPARE(status(0), true);
+        QCOMPARE(status(3), true);
+        QCOMPARE(status(6), true);
+        QVERIFY(view["zram"].toBool() && !status(5).isValid());
+        e.blocks.text.replace("1075838976", "null");
+        refresh();
+        QVERIFY(!status(3).isValid());
+        e.blocks.text = disks;
+        auto *root = vm->mainUi();
+        auto *tabs = root->findChild<QObject *>("swapTabs");
+        QVERIFY(tabs);
+        auto checkReason = [&](int row, const QString &expected) {
+            refresh();
+            tabs->setProperty("currentIndex", 1);
+            const auto buttons = cards(root, "swapMethod");
+            QCOMPARE(buttons.size(), 7);
+            buttons.at(row)->setProperty("checked", true);
+            QVERIFY(labels(root).contains(expected));
+            buttons.at(row)->setProperty("checked", false);
+            tabs->setProperty("currentIndex", 0);
+        };
+        checkReason(6, "Available. Recommended with disk swap.");
+        e.compression = 1;
+        checkReason(6, "Enabled. Compresses pages before writing to swap.");
+        QCOMPARE(status(6), true);
+        checkReason(5, "Configured but inactive. Check the zram manager before adding disk swap.");
+        e.swaps.text += "/dev/zram0 partition 8192 0 10\n";
+        checkReason(5, "Active. Keep the current manager. RAM cannot store a hibernation image.");
+        const auto publicAreas = e.swaps.text;
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        QVERIFY(QFile::setPermissions(directory.path(), {}));
+        e.fstabBytes = directory.filePath("private.swap").toUtf8() + " none swap defaults 0 0\n";
+        refresh();
+        QCOMPARE(status(1), false);
+        QVERIFY(QFile::setPermissions(directory.path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        const QFileInfo parent("/root");
+        if (parent.isDir() && !parent.isSymLink() && parent.ownerId() == 0
+            && !(parent.permissions() & (QFileDevice::WriteGroup | QFileDevice::WriteOther))
+            && access("/root", X_OK) && errno == EACCES) {
+            const QString hidden = "/root/private.swap";
+            e.fstabBytes = hidden.toUtf8() + " none swap defaults 0 0\n";
+            for (bool active : {false, true}) {
+                if (active) {
+                    e.swaps.text += hidden + " file 8192 0 2\n";
+                    source.mappings[hidden].position.error = "Permission denied";
+                }
+                refresh();
+                QVERIFY(!status(1).isValid());
+                const auto reason = view["methods"].toList().at(1).toMap()["detail"].toString();
+                QVERIFY(reason.contains("Permission denied") && reason.contains("Check as Administrator"));
+            }
+            e.fstabBytes.replace("defaults", "discard");
+            refresh();
+            QCOMPARE(status(1), false);
+        }
+        e.fstabBytes.clear();
+        e.swaps.text = publicAreas;
+        refresh();
+        for (int index : {2, 4, 5})
+            QCOMPARE(status(index), true);
+
+        QQuickWindow window;
+        root->setParentItem(window.contentItem());
+        const auto detach = qScopeGuard([&] { root->setParentItem(nullptr); });
+        window.resize(640, 580);
+        root->setSize(window.size());
+        tabs->setProperty("currentIndex", 1);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto rows = cards(root, "swapMethod");
+        const auto icons = cards(root, "methodStatus");
+        QCOMPARE(rows.size(), 7);
+        QCOMPARE(icons.size(), rows.size());
+        QTRY_VERIFY(icons.first()->width() > 0);
+        for (int i = 0; i < rows.size(); ++i) {
+            const auto method = view["methods"].toList().at(i).toMap();
+            auto *button = rows.at(i);
+            const auto reason = method["detail"].toString();
+            QVERIFY(!reason.isEmpty() && !labels(root).contains(reason));
+            auto *accessible = QAccessible::queryAccessibleInterface(button);
+            QVERIFY(accessible);
+            const QString name = status(i).isValid() ? (status(i).toBool() ? "Available" : "Unavailable") : "Unknown";
+            QCOMPARE(accessible->text(QAccessible::Name), method["name"].toString() + ", " + name);
+            QCOMPARE(icons.at(i)->mapToScene({}).x(), icons.first()->mapToScene({}).x());
+            QCOMPARE(icons.at(i)->property("source").toString(), !status(i).isValid() ? "question-symbolic"
+                     : status(i).toBool() ? "dialog-ok-symbolic" : "window-close-symbolic");
+            button->forceActiveFocus();
+            QTest::keyClick(&window, Qt::Key_Space);
+            QVERIFY(labels(root).contains(reason));
+            QCOMPARE(accessible->text(QAccessible::Description), reason);
+            QTest::keyClick(&window, Qt::Key_Space);
+            QVERIFY(!labels(root).contains(reason));
+        }
+        tabs->setProperty("currentIndex", 0);
+    }
+
     void swapSetupControls()
     {
         auto &e = source.data;
@@ -840,6 +1014,42 @@ private Q_SLOTS:
         QVERIFY(size && !size->isEnabled());
         auto *sleepForm = hib->mainUi()->findChild<QObject *>("sleepSettings");
         QVERIFY(sleepForm && sleepForm->property("canToggle").toBool());
+        tabs->setProperty("currentIndex", 2);
+        QVERIFY(size->isEnabled() && form->property("headerChecked").toBool());
+        QVERIFY(!form->property("changed").toBool() && !vm->needsSave());
+        auto *action = vm->mainUi()->findChild<QObject *>("enableAction");
+        QVERIFY(action);
+        auto *component = action->property("displayComponent").value<QQmlComponent *>();
+        QVERIFY(component);
+        QScopedPointer<QObject> toggle(component->create(component->creationContext()));
+        QVERIFY(toggle && toggle->property("checked").toBool());
+        QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+        QVERIFY(!size->isEnabled() && !toggle->property("checked").toBool());
+        tabs->setProperty("currentIndex", 0);
+        tabs->setProperty("currentIndex", 2);
+        QVERIFY(!size->isEnabled() && !form->property("changed").toBool());
+        auto *area = form->findChild<QObject *>("swapArea");
+        QVERIFY(area && QMetaObject::invokeMethod(area, "activated", Q_ARG(int, 0)));
+        QVERIFY(size->isEnabled() && form->property("enabledNow").toBool());
+        QVERIFY(labels(vm->mainUi()).join('|').contains("Create /fixture.swap (4 GiB)"));
+        toggle->setProperty("checked", false);
+        QVERIFY(QMetaObject::invokeMethod(toggle.data(), "toggled"));
+        QVERIFY(!size->isEnabled() && !form->property("changed").toBool());
+        vm->load();
+        QVERIFY(size->isEnabled() && !form->property("changed").toBool());
+        size->setProperty("value", 5);
+        QVERIFY(QMetaObject::invokeMethod(size, "valueModified"));
+        QVERIFY(form->property("enabledNow").toBool() && form->property("changed").toBool());
+        QVERIFY(labels(vm->mainUi()).join('|').contains("Create /fixture.swap (5 GiB)"));
+        vm->load();
+        auto *priority = form->findChild<QQuickItem *>("swapPriority");
+        QVERIFY(priority && priority->isEnabled());
+        priority->setProperty("value", 10);
+        QVERIFY(QMetaObject::invokeMethod(priority, "valueModified"));
+        QVERIFY(form->property("changed").toBool() && !form->property("atBoot").toBool());
+        tabs->setProperty("currentIndex", 0);
+        refresh();
+        QVERIFY(!form->property("changed").toBool() && !size->isEnabled());
         vm->defaults();
         QVERIFY(size->isEnabled());
         QVERIFY(form->property("enabledNow").toBool());
@@ -850,6 +1060,10 @@ private Q_SLOTS:
         QCOMPARE(form->property("startupPriority").toInt(), 13);
         QCOMPARE(form->property("sizeGiB").toInt(), 4);
         tabs->setProperty("currentIndex", 1);
+        QVERIFY(!labels(vm->mainUi()).join('|').contains("No unallocated space"));
+        const auto rows = cards(vm->mainUi(), "swapMethod");
+        QCOMPARE(rows.size(), 7);
+        rows.at(3)->setProperty("checked", true);
         QVERIFY(labels(vm->mainUi()).join('|').contains("No unallocated space"));
         tabs->setProperty("currentIndex", 2);
         QVERIFY(form->property("enabledNow").toBool());
@@ -2434,9 +2648,9 @@ private Q_SLOTS:
         QVERIFY(volumes.contains("Manage encryption…") && volumes.contains("/extra"));
         QVERIFY(volumes.contains("TPM unlock…"));
         QVERIFY(!volumes.contains("Security key…"));
-        QCOMPARE(hardware.count("TPM unlock for /dev/vda3…"), 1);
+        QCOMPARE(hardware.count("/dev/vda3"), 1);
         QVERIFY(hardware.contains("/data, /home"));
-        QVERIFY(!hardware.contains("TPM unlock for /dev/mapper/standalone…"));
+        QVERIFY(!hardware.contains("/dev/mapper/standalone"));
         QVERIFY(!volumes.contains("Identifier") && !volumes.contains("Backed by"));
         for (auto *item : list) {
             item->setProperty("expanded", true);
@@ -2450,7 +2664,7 @@ private Q_SLOTS:
         refresh(false);
         QVERIFY(volumes.contains("Cannot identify a unique device. Check the UUID and refresh."));
         QVERIFY(!volumes.contains("Manage encryption…") && !volumes.contains("Identifier"));
-        QVERIFY(!hardware.contains("Drive unlock") && !hardware.contains("TPM unlock for /dev/vda3…"));
+        QVERIFY(!hardware.contains("Drive unlock") && !hardware.contains("/dev/vda3"));
         for (auto *item : cards(disk->mainUi()))
             item->setProperty("expanded", true);
         const auto expanded = labels(disk->mainUi());
@@ -2462,7 +2676,7 @@ private Q_SLOTS:
             {"name":"/dev/vdb","type":"disk","maj:min":"8:1","fstype":"vfat","mountpoints":["/boot"]}]})";
         refresh(false);
         QVERIFY(volumes.contains("TPM unlock…"));
-        QCOMPARE(hardware.count("TPM unlock for system drive /dev/vda…"), 1);
+        QCOMPARE(hardware.count("System drive\n/dev/vda"), 1);
         QVERIFY(!volumes.contains("Security key…"));
         e.blocks.text.replace("/dev/vda", "/dev/loop0").replace("8:0", "7:0");
         refresh(false);
@@ -2477,7 +2691,60 @@ private Q_SLOTS:
         QCOMPARE(volumes.count("Security key…"), 2);
         QCOMPARE(volumes.count("Manage encryption…"), 2);
         QCOMPARE(volumes.count("TPM unlock…"), 2);
-        QVERIFY(!hardware.contains("Security key…") && hardware.contains("TPM unlock for /dev/vde…"));
+        QVERIFY(!hardware.contains("Security key…") && hardware.contains("/dev/vde"));
+        QCOMPARE(cards(tpm->mainUi(), "driveUnlock").size(), 2);
+        e.blocks.text = R"({"blockdevices":[
+            {"name":"/dev/nvme0n1p5","type":"part","maj:min":"259:5","fstype":"crypto_LUKS","uuid":"system",
+             "children":[{"name":"/dev/mapper/root","type":"crypt","maj:min":"253:1","fstype":"ext4","mountpoints":["/"]}]},
+            {"name":"/dev/vdb","type":"disk","maj:min":"8:1","fstype":"crypto_LUKS","uuid":"two",
+             "children":[{"name":"/dev/mapper/home","type":"crypt","maj:min":"253:2","fstype":"ext4",
+                          "mountpoints":["/home","/home","/media/very-long-mount-point-for-backups"]}]},
+            {"name":"/dev/vdc12345","type":"part","maj:min":"8:2","fstype":"crypto_LUKS","uuid":"three"}]})";
+        refresh(false);
+        QQuickWindow window;
+        auto *root = tpm->mainUi();
+        root->setParentItem(window.contentItem());
+        const auto detach = qScopeGuard([&] { root->setParentItem(nullptr); });
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto buttons = cards(root, "driveUnlock");
+        const auto names = cards(root, "driveName");
+        const auto mounts = cards(root, "driveLocation");
+        QCOMPARE(buttons.size(), 3);
+        QCOMPARE(names.size(), 3);
+        QCOMPARE(mounts.size(), 3);
+        const QStringList actions{"TPM unlock for system drive /dev/nvme0n1p5…", "TPM unlock for /dev/vdb…", "TPM unlock for /dev/vdc12345…"};
+        for (int i = 0; i < 3; ++i) {
+            const auto *accessible = QAccessible::queryAccessibleInterface(buttons.at(i));
+            QVERIFY(accessible);
+            QCOMPARE(accessible->text(QAccessible::Name), actions.at(i));
+        }
+        QCOMPARE(mounts.at(0)->property("text").toString(), "/");
+        QCOMPARE(mounts.at(1)->property("text").toString(), "/home, /media/very-long-mount-point-for-backups");
+        QCOMPARE(mounts.at(2)->property("text").toString(), "Not mounted");
+        for (int width : {680, 360}) {
+            window.resize(width, 580);
+            root->setSize(window.size());
+            QTRY_VERIFY(mounts.last()->mapToScene({}).x() > 0 && mounts.last()->mapToScene({}).x() < width * 0.7);
+            for (int i = 0; i < 3; ++i) {
+                const auto *button = buttons.at(i);
+                const auto *mount = mounts.at(i);
+                QVERIFY(button->isVisible() && button->isEnabled() && button->width() > 0);
+                QCOMPARE(button->width(), buttons.first()->width());
+                QCOMPARE(button->mapToScene({}).x(), buttons.first()->mapToScene({}).x());
+                QCOMPARE(mount->mapToScene({}).x(), mounts.first()->mapToScene({}).x());
+                QVERIFY(mount->mapToScene({}).x() + mount->width() <= width);
+                QVERIFY(mount->property("contentWidth").toReal() <= mount->width() + 1);
+                QVERIFY(mount->property("contentHeight").toReal() <= mount->height() + 1);
+                const auto *label = names.at(i);
+                QVERIFY(label->property("contentWidth").toReal() <= label->width() + 1);
+                QVERIFY(label->property("contentHeight").toReal() <= label->height() + 1);
+            }
+        }
+        QVERIFY(QMetaObject::invokeMethod(tpm, "refresh"));
+        QVERIFY(!buttons.first()->isEnabled());
+        QTRY_VERIFY(!Inventory::instance().busy());
+        QVERIFY(cards(root, "driveUnlock").first()->isEnabled());
     }
 
     void tpmEvidence()

@@ -37,7 +37,7 @@ ColumnLayout {
         : i18nd("plasma-system-extensions", "Enable a single disk swap area at startup large enough for RAM in Virtual Memory.")
     readonly property string issue: policy.error || dataSet.block || policy.reason || ((invalidDelay || (enabledNow && minutes !== 0)) && !policy.suspend
         ? i18nd("plasma-system-extensions", "Sleep is unavailable. Clear the suspend option to use hibernation alone.")
-        : invalidDelay ? policy.invalidDelay
+        : invalidDelay && policy.invalidDelay ? policy.invalidDelay
         : enabledNow && !modes.includes(mode) ? i18nd("plasma-system-extensions", "The saved hibernation mode is unavailable. Select another mode or disable hibernation.")
         : storageIssue)
     readonly property bool canTest: enabledNow && !policy.automatic && !!policy.canRequest && (!minutes || !!policy.suspend) && !changed && !issue && !policy.pending && !!area?.eligible

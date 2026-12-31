@@ -20,10 +20,15 @@
 namespace {
 constexpr qint64 GiB = 1LL << 30;
 
-QString identity(const QString &path)
+QString identity(const QString &path, bool *denied = nullptr)
 {
     struct stat st {};
-    if (lstat(QFile::encodeName(path), &st) || st.st_uid || (st.st_mode & 0022))
+    if (lstat(QFile::encodeName(path), &st)) {
+        if (denied && (errno == EACCES || errno == EPERM))
+            *denied = true;
+        return {};
+    }
+    if (st.st_uid || (st.st_mode & 0022))
         return {};
     if (S_ISREG(st.st_mode) && (st.st_nlink != 1 || (st.st_mode & 0077)))
         return {};
@@ -32,20 +37,23 @@ QString identity(const QString &path)
     return QString("%1:%2:%3").arg(st.st_dev).arg(st.st_ino).arg(S_ISREG(st.st_mode) ? st.st_size : 0);
 }
 
-bool fileAllowed(const QString &path)
+QString fileIdentity(const QString &path, bool &denied)
 {
     static const QRegularExpression filename(R"(^/[a-zA-Z0-9_./-]+\z)");
-    if (!filename.match(path).hasMatch() || QDir::cleanPath(path) != path || !QFileInfo(path).isFile())
-        return false;
-    // Never follow an administrator's swap entry through a replaceable directory.
-    for (auto dir = QFileInfo(path).path(); dir != "/"; dir = QFileInfo(dir).path())
-        if (identity(dir).isEmpty())
-            return false;
-    return true;
+    if (!filename.match(path).hasMatch() || QDir::cleanPath(path) != path)
+        return {};
+    // Check each accessible parent before asking for access to a child.
+    for (auto end = path.indexOf('/', 1); end >= 0; end = path.indexOf('/', end + 1))
+        if (identity(path.left(end), &denied).isEmpty())
+            return {};
+    const auto id = identity(path, &denied);
+    return !id.isEmpty() && QFileInfo(path).isFile() ? id : QString();
 }
 
-QString gapStatus(const Evidence &e)
+std::optional<bool> partitionSpace(const Evidence &e)
 {
+    if (!e.blocks.error.isEmpty())
+        return std::nullopt;
     bool known = false, unknown = false;
     for (const auto &entry : QJsonDocument::fromJson(e.blocks.text.toUtf8()).object()["blockdevices"].toArray()) {
         const auto disk = entry.toObject();
@@ -58,7 +66,8 @@ QString gapStatus(const Evidence &e)
             const auto part = child.toObject();
             const auto start = part["start"].toVariant().toLongLong();
             const auto bytes = part["size"].toInteger();
-            if (part["type"] != "part" || start <= 0 || start > size / 512 || bytes <= 0 || bytes > size - start * 512) {
+            if (part["type"] != "part" || start <= 0 || start > size / 512 || bytes <= 0
+                || bytes > size - start * 512 || regions.contains(start * 512)) {
                 invalid = true;
                 break;
             }
@@ -73,12 +82,13 @@ QString gapStatus(const Evidence &e)
         regions.insert(size - (1 << 20), 0);
         for (auto it = regions.begin(); it != regions.end(); ++it) {
             if (it.key() - end >= GiB)
-                return i18n("Space detected. Create a partition in a partition editor, then refresh.");
+                return true;
             end = qMax(end, it.key() + it.value());
         }
     }
-    return known && !unknown ? i18n("Unavailable. No unallocated space of at least 1 GiB on the detected GPT disks.")
-                             : i18n("Unknown. Check unallocated space in a partition editor.");
+    if (known && !unknown)
+        return false;
+    return std::nullopt;
 }
 
 bool readBoot(Target &t, const Swap &area, const QByteArray &table)
@@ -244,10 +254,11 @@ Setup swapSetup(const Snapshot &s)
         result.targets << t;
         choices << choice;
     };
-    auto method = [&](QString name, QString detail) {
-        methods << QVariantMap{{"name", name}, {"detail", detail}};
+    auto method = [&](const QString &name, std::optional<bool> available, const QString &detail) {
+        methods << QVariantMap{{"name", name}, {"available", available ? QVariant(*available) : QVariant()}, {"detail", detail}};
     };
     int partitions = 0, volumes = 0, files = 0;
+    bool fileDenied = false;
     QStringList excluded;
     const auto *backing = e.newBacking.isEmpty() ? nullptr : s.resolve(e.newBacking);
     const auto persistentDisk = [&](const Swap &a) {
@@ -274,10 +285,10 @@ Setup swapSetup(const Snapshot &s)
         t.used = a.used;
         QString id;
         if (readBoot(t, a, result.fstab)) {
-            if (a.file && fileAllowed(a.path)) {
-                id = identity(a.path);
+            if (a.file) {
+                id = fileIdentity(a.path, fileDenied);
                 files += !id.isEmpty();
-            } else if (!a.file && a.device) {
+            } else if (a.device) {
                 const auto &d = *a.device;
                 t.spec = "UUID=" + d.uuid;
                 const bool ambiguous = std::ranges::any_of(s.swaps, [&](const Swap &other) {
@@ -318,6 +329,7 @@ Setup swapSetup(const Snapshot &s)
         fileIssue = i18n("The swap location is on a disk image.");
     if (areas.contains(e.newPath))
         fileIssue = i18n("The reserved location already has a configuration.");
+    const bool unknownSpace = fileIssue.isEmpty() && e.freeBytes < 0;
     if (fileIssue.isEmpty() && result.limit < 1)
         fileIssue = e.freeBytes < 0 ? i18n("Free space is unknown.") : i18n("No space left after the safety reserve.");
     if (fileIssue.isEmpty() && !e.newPath.isEmpty()) {
@@ -329,21 +341,36 @@ Setup swapSetup(const Snapshot &s)
         if (persistentDisk(proposed) && earlyUnlock(*backing))
             t.uuid = backing->uuid;
         add(t, e.rootIdentity, i18n("New swap file on %1", e.rootFs));
-        method(i18n("New swap file"), i18n("Up to %1 GiB on %2 after keeping at least 2 GiB or 10% of free space.", result.limit, e.rootFs));
+        method(i18n("New swap file"), true, i18n("Up to %1 GiB on %2 after keeping at least 2 GiB or 10% of free space.", result.limit, e.rootFs));
     } else
-        method(i18n("New swap file"), fileIssue);
-    method(i18n("Existing swap files"), i18n("%1 available", files));
-    method(i18n("Existing swap partitions"), i18n("%1 available", partitions));
-    method(i18n("New partition"), gapStatus(e));
-    method(i18n("Logical volumes (LVM)"), i18n("%1 available", volumes));
-    method(i18n("Compressed memory (zram)"), zram ? i18n("Active. Keep the current manager. RAM cannot store a hibernation image.")
+        method(i18n("New swap file"), unknownSpace || fileIssue.isEmpty() ? std::nullopt : std::optional(false),
+               fileIssue.isEmpty() ? i18n("Unknown") : fileIssue);
+    auto existing = [&](const QString &name, int count) {
+        if (!count && (!s.activityKnown || !s.swapIssues.isEmpty() || !s.storageIssues.isEmpty()))
+            method(name, {}, i18n("Incomplete swap or disk information. Check the inventory before making changes."));
+        else
+            method(name, count > 0, count ? i18n("%1 available", count) : i18n("No suitable area found."));
+    };
+    if (!files && fileDenied)
+        method(i18n("Existing swap files"), {}, i18n("Permission denied") + ". " + i18n("Choose Check as Administrator to verify the swap file location."));
+    else
+        existing(i18n("Existing swap files"), files);
+    existing(i18n("Existing swap partitions"), partitions);
+    const auto space = partitionSpace(e);
+    method(i18n("New partition"), space, !space ? i18n("Unknown. Check unallocated space in a partition editor.")
+        : *space ? i18n("Space detected. Create a partition in a partition editor, then refresh.")
+                 : i18n("Unavailable. No unallocated space of at least 1 GiB on the detected GPT disks."));
+    existing(i18n("Logical volumes (LVM)"), volumes);
+    method(i18n("Compressed memory (zram)"), zram || e.zramSupport ? std::optional(true) : std::nullopt,
+        zram ? i18n("Active. Keep the current manager. RAM cannot store a hibernation image.")
         : configuredZram ? i18n("Configured but inactive. Check the zram manager before adding disk swap.")
         : e.zramSupport ? i18n("Kernel module loaded. Configure with your distribution’s zram manager.")
                         : i18n("No loaded zram module detected. Support is unknown."));
-    method(i18n("Disk cache (zswap)"), e.compression < 0 ? i18n("Unavailable or inaccessible.")
+    method(i18n("Disk cache (zswap)"), e.compression < 0 ? std::nullopt : std::optional(true),
+        e.compression < 0 ? i18n("Unavailable or inaccessible.")
         : e.compression ? i18n("Enabled. Compresses pages before writing to swap.") : i18n("Available. Recommended with disk swap."));
     if (!excluded.isEmpty())
-        method(i18n("Managed elsewhere or status unknown"), excluded.join(", "));
+        method(i18n("Other swap"), {}, i18n("Managed elsewhere or status unknown") + "\n" + excluded.join(", "));
     int selected = 0;
     for (int i = 0; i < result.targets.size(); ++i) {
         if (result.targets[i].boot && !result.targets[selected].boot)

@@ -21,6 +21,8 @@ The [Linux TPM interface](https://github.com/torvalds/linux/blob/v6.12/drivers/c
 
 ## TPM drive unlock
 
+Compare several drives in a wide and a narrow window. The button edges and mount points should line up. Look for long paths that wrap, duplicate locations and locked drives. Each button should open the drive on its row.
+
 Use a disposable Debian 13 guest with a fresh software TPM 2.0, systemd-cryptsetup, the Plasma service and a spare LUKS2 drive. Put a test file on it and keep its passphrase. Unmount and lock it. Use a simple disk or partition without startup or resume dependencies. The service checks for the systemd token plugin and /dev/tpmrm0.
 
 1. In Trusted Platform Module, check that **Drive unlock** lists the drive immediately. Select its unlock button. In Disk Encryption, use **TPM unlock…** for the same drive. Cancel once. Compare the header with `cryptsetup luksDump DEVICE` before and after.
@@ -72,7 +74,7 @@ Start with a snapshot of a disposable desktop. [Build and install the packages f
 ## Test the swap controls
 
 1. In a disposable guest, record `swapon --show --bytes`, `cat /sys/module/zswap/parameters/enabled` if present, and the swap lines in `/etc/fstab`. Keep any backup of that file private.
-2. Open Virtual Memory. Compare the Overview with Swap Methods. New partition detection estimates gaps of 1 GiB or more on GPT disks. A partition editor must confirm the layout. This module never creates partition boundaries or formats existing partitions.
+2. Open **Swap Methods**. A green check means available, a red cross means unavailable and a question mark means unknown. Select a row or press Space to see why. A new partition needs an estimated gap of at least 1 GiB on a GPT disk. Confirm the layout in a partition editor. The page never creates or formats partitions.
 3. With no swap, select Enable swap. New files default to one quarter of rounded-up RAM, rounded up to a whole GiB and limited to 2–8 GiB. Allowing for hibernation suggests rounded-up RAM plus 1 GiB. These are editable starting points. The maximum leaves the greater of 2 GiB and 10% of available space free. If the suggestion exceeds that limit, reduce it before applying. Actual resume also needs a valid target and boot configuration.
 4. Switch to Advanced and back. Check the preview. Reset discards edits. Defaults proposes enabling an eligible area with zswap when available. Apply and authorize. Compare active swap, the requested priority and the startup entry. The two priorities start linked unless the running and startup values already differ. Clear **Use the same priority at startup** to edit them separately. Setting startup to the running value must change only the startup entry. A value of −1 requests automatic priority. Change the startup checkbox separately and check that it does not stop the area. Verify startup after a guest reboot.
 5. Disable the area. Confirm the file remains. If the service refuses, check available RAM, the resume target and the configuration owner. Test denied authorization and stale settings by cancelling the prompt or changing the guest’s startup file between refresh and Apply.
@@ -92,6 +94,8 @@ Use a disposable Debian 13 guest with GRUB, initramfs-tools and systemd. Keep a 
 If a rebuild fails, check that the original file and settings are back. If recovery is incomplete, do not restart. Have an administrator inspect `pending` in the recovery directory below. It lists boot configuration paths and their backup copies. A dash records a previously absent file. The sibling file ending in `.replacement` can hold the original swap. Check both files against active swap and the configured offset before recovery.
 
 ### Existing system settings
+
+In **Advanced**, a proposed file starts ready to edit. Simply opening the tab should leave **Apply** inactive. Select the new file or change its size to see the creation preview. Turn off **Use this area now** to cancel creation. Reset and check that editing works again.
 
 Use **Refresh** after making a change outside System Settings. Compare the overview switch with `swapon --show`, including zram. Switch to Advanced to see the selected area. For a single supported swap entry in `/etc/fstab` with an invalid or repeated priority, select the replacement checkbox and set the priority. Apply and check that comments and unrelated entries survive.
 
@@ -181,6 +185,8 @@ Use a disposable guest with encrypted boot storage. Try to remove the only PBKDF
 If a write cannot be confirmed, keep the volume open and check each credential before restarting. The service can leave a private directory under `/var/lib/pse-luks-*` with the original header and an operation record. An old header can restore access with an old password. Keep it protected and ask an administrator to reconcile the slots. Restoring it blindly could discard later changes.
 
 ### Secure Boot and kernel lockdown
+
+Read **Availability** under **Hibernation support** with the details closed. Compare it with `busctl call org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager CanHibernate`, active disk swap and kernel support. **Check as Administrator** shows the administrator’s access. Refresh to return to your own permissions. An enabled policy can still be unavailable now. Test a full restore before relying on it.
 
 Compare the page with `mokutil --sb-state` if available, `cat /sys/kernel/security/lockdown` and `cat /sys/power/state`. Brackets identify the active lockdown mode. Firmware status can be unknown when the machine did not boot with UEFI or the variables are inaccessible. Under lockdown the page needs both `disk` and a supported mode in `/sys/power/disk`. A patched kernel can expose both. Compare an offered mode with `[disabled]`, missing evidence and no disk sleep. An available mode cannot prove that saved memory is protected. The desktop session must still allow a sleep request.
 

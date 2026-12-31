@@ -51,6 +51,17 @@ QString policyConfig(bool enabled, int minutes, const QString &mode)
     return text;
 }
 
+std::optional<bool> diskSupport(const Evidence &e)
+{
+    if (!e.states.error.isEmpty() || e.states.text.isEmpty())
+        return std::nullopt;
+    if (!e.states.text.simplified().split(' ').contains("disk"))
+        return false;
+    if (!e.sleepModesError.isEmpty())
+        return std::nullopt;
+    return !e.sleepModes.isEmpty();
+}
+
 QVariantMap settings(const Evidence &e)
 {
     const auto &g = e.sleepGrub;
@@ -76,11 +87,12 @@ QVariantMap settings(const Evidence &e)
     }
     const auto states = e.states.text.simplified().split(' ');
     const bool known = e.states.error.isEmpty() && !e.states.text.isEmpty();
-    const bool disk = known && states.contains("disk") && !e.sleepModes.isEmpty();
+    const auto support = diskSupport(e);
+    const bool disk = support.value_or(false);
     const bool suspend = known && states.contains("mem");
     const bool locked = e.lockdown.error.isEmpty() && (e.lockdown.text.contains("[integrity]") || e.lockdown.text.contains("[confidentiality]"));
     QString reason;
-    if (!known)
+    if (!support)
         reason = i18n("Could not check whether the kernel offers hibernation.");
     else if (states.contains("disk") && !disk)
         reason = i18n("No usable hibernation mode was found. Check /sys/power/disk.");

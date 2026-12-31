@@ -1653,3 +1653,21 @@ msgstr "Der Ruhezustand ist aktiviert, steht aber im Moment nicht zur Verfügung
 
 msgid "GRUB would ignore the resume settings. Check the command line and file order in /etc/default/grub.d."
 msgstr "GRUB würde die Einstellungen zur Wiederaufnahme ignorieren. Prüfen Sie die Befehlszeile und die Reihenfolge der Dateien in /etc/default/grub.d."
+
+msgid "Available with authorization"
+msgstr "Mit Berechtigung verfügbar"
+
+msgid "Availability as administrator"
+msgstr "Verfügbarkeit als Administrator"
+
+msgid "Availability"
+msgstr "Verfügbarkeit"
+
+msgid "No suitable area found."
+msgstr "Kein geeigneter Bereich gefunden."
+
+msgid "Method"
+msgstr "Methode"
+
+msgid "System drive"
+msgstr "Systemlaufwerk"

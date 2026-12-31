@@ -27,7 +27,10 @@ ColumnLayout {
     property int sizeGiB: 1
     readonly property int suggested: hibernate ? dataSet.sleep || 1 : dataSet.normal || 1
     readonly property bool creating: !!target && target.create
-    readonly property bool headerChecked: !advanced && manual ? dataSet.active > 0 : enabledNow
+    // A preselected file is ready to edit. Visiting Advanced alone must not queue creation.
+    property bool newFileOff: false
+    readonly property bool drafting: advanced && creating && !newFileOff
+    readonly property bool headerChecked: !advanced && manual ? dataSet.active > 0 : enabledNow || drafting
     readonly property bool canToggle: !!target && (!manual || advanced)
     readonly property bool resizing: !!target?.size && enabledNow && sizeGiB !== target.size
     readonly property bool changed: repairPriority || resizing || settingsChanged
@@ -53,10 +56,11 @@ ColumnLayout {
         : creating && !enabledNow && changed ? i18nd("plasma-system-extensions", "Enable the new file before applying changes.") : "")
     readonly property bool pending: changed && kcm.installed && !kcm.busy
 
-    function selectArea(i) {
+    function selectArea(i, selected) {
         repairPriority = false
         index = i
-        enabledNow = target?.active || false
+        newFileOff = false
+        enabledNow = !!target?.active || (!!selected && creating)
         atBoot = target?.boot || false
         priority = target?.priority ?? -1
         bootPriority = target?.bootPriority ?? -1
@@ -66,6 +70,7 @@ ColumnLayout {
         sizeGiB = target?.size || suggested
     }
     function toggle(on) {
+        newFileOff = creating && !on
         enabledNow = on
         if (!advanced || (creating && !on))
             atBoot = on
@@ -122,14 +127,69 @@ ColumnLayout {
     ColumnLayout {
         visible: tabs.currentIndex === 1
         Layout.fillWidth: true
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.margins: Kirigami.Units.smallSpacing
+            Note { text: i18nd("plasma-system-extensions", "Method"); font.weight: Font.Medium }
+            Controls.Label {
+                id: availableTitle
+                text: i18nd("plasma-system-extensions", "Available")
+                font.weight: Font.Medium
+            }
+            Item { implicitWidth: Kirigami.Units.iconSizes.small }
+        }
         Repeater {
             model: form.dataSet.methods || []
             delegate: ColumnLayout {
+                id: method
                 required property var modelData
                 Layout.fillWidth: true
-                Note { text: modelData.name; font.bold: true }
-                Note { text: modelData.detail }
+                spacing: 0
+                readonly property var available: modelData.available
                 Kirigami.Separator { Layout.fillWidth: true }
+                Controls.ItemDelegate {
+                    id: disclosure
+                    objectName: "swapMethod"
+                    Layout.fillWidth: true
+                    checkable: true
+                    horizontalPadding: Kirigami.Units.smallSpacing
+                    text: method.modelData.name
+                    Accessible.name: text + ", " + (method.available === true ? availableTitle.text
+                        : method.available === false ? i18nd("plasma-system-extensions", "Unavailable") : i18nd("plasma-system-extensions", "Unknown"))
+                    Accessible.description: checked ? method.modelData.detail : i18nd("plasma-system-extensions", "Show details")
+                    contentItem: RowLayout {
+                        Note { text: disclosure.text }
+                        Item {
+                            implicitWidth: availableTitle.implicitWidth
+                            implicitHeight: status.implicitHeight
+                            Kirigami.Icon {
+                                id: status
+                                objectName: "methodStatus"
+                                anchors.centerIn: parent
+                                implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                                implicitHeight: implicitWidth
+                                source: method.available === true ? "dialog-ok-symbolic"
+                                    : method.available === false ? "window-close-symbolic" : "question-symbolic"
+                                isMask: true
+                                color: method.available === true ? Kirigami.Theme.positiveTextColor
+                                    : method.available === false ? Kirigami.Theme.negativeTextColor : Kirigami.Theme.textColor
+                                Accessible.ignored: true
+                            }
+                        }
+                        Kirigami.Icon {
+                            implicitWidth: Kirigami.Units.iconSizes.small
+                            implicitHeight: implicitWidth
+                            source: disclosure.checked ? "arrow-down" : "arrow-right"
+                            Accessible.ignored: true
+                        }
+                    }
+                }
+                Note {
+                    visible: disclosure.checked
+                    Layout.margins: Kirigami.Units.smallSpacing
+                    text: method.modelData.detail
+                }
             }
         }
     }
@@ -154,12 +214,13 @@ ColumnLayout {
             Layout.fillWidth: true
             visible: !!form.target && (!form.manual || form.advanced)
             Controls.ComboBox {
+                objectName: "swapArea"
                 visible: form.advanced
                 Kirigami.FormData.label: i18nd("plasma-system-extensions", "Swap area:")
                 model: form.choices
                 textRole: "label"
                 currentIndex: form.index
-                onActivated: i => form.selectArea(i)
+                onActivated: i => form.selectArea(i, true)
             }
             Controls.Label {
                 visible: !form.advanced && !form.target?.active
@@ -168,46 +229,57 @@ ColumnLayout {
                 textFormat: Text.PlainText
             }
             Controls.CheckBox {
-                enabled: form.enabledNow
+                enabled: form.headerChecked
                 visible: form.creating
                 text: i18nd("plasma-system-extensions", "Allow space for hibernation")
                 checked: form.hibernate
                 onToggled: {
+                    form.enabledNow = true
                     form.hibernate = checked
                     form.sizeGiB = form.suggested
                 }
             }
             Controls.SpinBox {
                 objectName: "swapSize"
-                enabled: form.enabledNow
+                enabled: form.headerChecked
                 visible: form.creating || !!form.target?.size
                 Kirigami.FormData.label: i18nd("plasma-system-extensions", "Size (GiB):")
                 editable: true
                 from: 1
                 to: 65536
                 value: form.sizeGiB
-                onValueModified: form.sizeGiB = value
+                onValueModified: {
+                    form.enabledNow = true
+                    form.sizeGiB = value
+                }
             }
             Controls.CheckBox {
-                enabled: form.enabledNow
+                enabled: form.headerChecked
                 visible: form.advanced
                 text: i18nd("plasma-system-extensions", "Use at startup")
                 checked: form.atBoot
-                onToggled: form.atBoot = checked
+                onToggled: {
+                    form.enabledNow = true
+                    form.atBoot = checked
+                }
             }
             Controls.SpinBox {
+                objectName: "swapPriority"
                 visible: form.advanced
-                enabled: form.enabledNow
+                enabled: form.headerChecked
                 Kirigami.FormData.label: form.linked ? i18nd("plasma-system-extensions", "Priority (−1 for automatic):")
                     : i18nd("plasma-system-extensions", "Current priority:")
                 from: -1
                 to: 32767
                 editable: true
                 value: form.priority
-                onValueModified: form.priority = value
+                onValueModified: {
+                    form.enabledNow = true
+                    form.priority = value
+                }
             }
             Controls.CheckBox {
-                enabled: form.enabledNow
+                enabled: form.headerChecked
                 visible: form.advanced && !form.repairInactive
                 text: i18nd("plasma-system-extensions", "Use the same priority at startup")
                 checked: form.linked
@@ -248,7 +320,7 @@ ColumnLayout {
         }
     }
     Note {
-        visible: !!form.issue
+        visible: !!form.issue && tabs.currentIndex !== 1
         text: form.issue
         color: Kirigami.Theme.negativeTextColor
     }

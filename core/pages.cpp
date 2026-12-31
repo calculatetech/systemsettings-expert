@@ -623,6 +623,34 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
     issues(hib, gaps);
 
     Section sleep{i18n("Hibernation support"), "preferences-system-power-management"};
+    bool active = false, persistent = false, unresolved = false;
+    for (const auto &a : s.swaps) {
+        if (!a.active)
+            continue;
+        active = true;
+        if (s.volatileSwap(a) || s.loopBacked(a.device, a.backing.isEmpty() ? a.path : a.backing))
+            continue;
+        if (anyBacking(a.device, s, [](const Device *d) { return !d || d->type.isEmpty() || !d->allKeysPersistent; }))
+            unresolved = true;
+        else
+            persistent = true;
+    }
+    const auto support = Sleep::diskSupport(e);
+    const bool noDisk = !persistent && !unresolved && s.activityKnown;
+    const auto &answer = e.logind.text;
+    QString availability = unknown();
+    if (support == false || noDisk || answer == "no" || answer == "na" || answer.contains("inhibit"))
+        availability = i18n("Unavailable");
+    else if (const auto denied = i18n("Permission denied"); e.logind.error == denied || e.states.error == denied
+             || e.sleepModesError == denied || (!persistent && e.swaps.error == denied))
+        availability = denied;
+    else if (support == true && persistent && e.logind.error.isEmpty()) {
+        if (answer == "yes")
+            availability = i18n("Available");
+        else if (answer == "challenge")
+            availability = i18n("Available with authorization");
+    }
+    sleep.add(administrator ? i18n("Availability as administrator") : i18n("Availability"), availability);
     sleep.add(i18n("Secure Boot"), e.secureBoot < 0 ? (e.secureBootDenied ? i18n("Permission denied") : unknown())
                                                   : e.secureBoot ? i18n("Enabled") : i18n("Disabled"));
     const auto mode = e.lockdown.text.section('[', 1, 1).section(']', 0, 0);
@@ -631,24 +659,18 @@ void swapPages(Pages &pages, Snapshot &s, bool administrator)
     sleep.detail(i18n("Kernel sleep states"), reading(e.states));
     if (!e.states.text.isEmpty() && !e.states.text.simplified().split(' ').contains("disk"))
         sleep.detail(i18n("Unsupported"), i18n("The kernel does not list disk sleep."));
-    else if ((mode == "integrity" || mode == "confidentiality") && e.states.text.simplified().split(' ').contains("disk")
-             && !e.sleepModes.isEmpty())
+    else if ((mode == "integrity" || mode == "confidentiality") && support == true)
         sleep.add({}, i18n("This kernel offers hibernation with lockdown active. Check how it protects the saved memory image."));
     sleep.detail(administrator ? i18n("logind CanHibernate (administrator)") : i18n("logind CanHibernate"), reading(e.logind));
     if (e.logind.text == "challenge")
-        sleep.add({}, i18n("Hibernation requires authorization."));
+        sleep.detail({}, i18n("Hibernation requires authorization."));
     else if (e.logind.text.contains("inhibit"))
         sleep.add({}, i18n("An application is blocking hibernation. Close it and refresh."));
     else if (e.logind.text == "no" || e.logind.text == "na")
-        sleep.add({}, i18n("logind does not offer hibernation. Check sleep policy, permissions and kernel support."));
-    bool active = false, persistent = false;
-    for (const auto &a : s.swaps) {
-        active |= a.active;
-        persistent |= a.active && !s.volatileSwap(a);
-    }
+        sleep.detail({}, i18n("logind does not offer hibernation. Check sleep policy, permissions and kernel support."));
     if (!active && s.activityKnown)
         vm << Section{i18n("No active swap"), "dialog-information"}.render();
-    if (!persistent && s.activityKnown)
+    if (noDisk)
         sleep.add(i18n("Blocked"), i18n("Use persistent swap on disk. The same data and any required unlock key must survive a restart."));
     sleep.detail({}, i18n("A hibernation image must fit in one swap area. Capacity alone cannot confirm that resume works."));
     hib << sleep.render();
@@ -794,7 +816,7 @@ QVariantList volumes(const Snapshot &s)
         if (identified && (d.type == "disk" || d.type == "part")
             && (root || (s.suppliesBoot(d) != true && !mounts.contains("/boot") && !mounts.contains("/boot/efi")))) {
             item.insert("driveUnlock", true);
-            item.insert("location", mounts.isEmpty() ? labels.join(", ") : mounts.join(", "));
+            item.insert("location", !mounts.isEmpty() ? mounts.join(", ") : labels.isEmpty() ? i18n("Not mounted") : labels.join(", "));
             if (!root && mappings.isEmpty())
                 item.insert("securityKey", true);
         }

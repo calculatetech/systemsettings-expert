@@ -476,7 +476,9 @@ Evidence Probe::collect() const
     e.sleepGrub = managedFile(Sleep::grub);
     e.sleepInit = managedFile(Sleep::init);
     e.sleepPolicy = managedFile(Sleep::policy);
-    e.sleepModes = readFile("/sys/power/disk").text.remove('[').remove(']').simplified().split(' ', Qt::SkipEmptyParts);
+    auto modes = readFile("/sys/power/disk");
+    e.sleepModesError = modes.error;
+    e.sleepModes = modes.text.remove('[').remove(']').simplified().split(' ', Qt::SkipEmptyParts);
     e.sleepModes = e.sleepModes.filter(QRegularExpression("^(platform|shutdown|reboot|suspend)$"));
     const QDir variables("/sys/firmware/efi/efivars");
     if (!variables.entryList({"StubInfo-*", "LoaderEntrySelected-*"}, QDir::Files).isEmpty()

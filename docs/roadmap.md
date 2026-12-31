@@ -6,7 +6,7 @@ Task IDs are permanent. Only one task can be active. [Testing notes](testing.md)
 
 ## Active
 
-No task is active.
+- 🎯 **PSE-011 · Simplify storage settings and keep zswap preferences across restarts.** Show swap methods and hibernation availability at a glance. Make new swap files easy to edit, align TPM actions with mount points and offer a separate zswap startup setting.
 
 ## Planned next
 

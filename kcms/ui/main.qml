@@ -69,13 +69,14 @@ KCM.SimpleKCM {
         },
         Kirigami.Action {
             id: enable
+            objectName: "enableAction"
             visible: kcm.editable && !(kcm.sleepPage && kcm.setup.hibernation?.unknown)
             enabled: !kcm.busy && !!editor.item?.canToggle
             text: kcm.sleepPage ? i18nd("plasma-system-extensions", "Enable hibernation")
                 : editor.item?.advanced ? i18nd("plasma-system-extensions", "Use this area now")
                 : i18nd("plasma-system-extensions", "Enable swap")
             displayHint: Kirigami.DisplayHint.KeepVisible
-            onTriggered: editor.item.toggle(!editor.item.enabledNow)
+            onTriggered: editor.item.toggle(!(editor.item.headerChecked ?? editor.item.enabledNow))
             displayComponent: Controls.Switch {
                 objectName: "enableSwap"
                 text: enable.text
@@ -162,14 +163,29 @@ KCM.SimpleKCM {
                         required property var modelData
                         Layout.fillWidth: true
                         Controls.Button {
+                            objectName: "driveUnlock"
                             icon.name: "dialog-password"
-                            text: drive.modelData.systemDrive ? i18nd("plasma-system-extensions", "TPM unlock for system drive %1…", drive.modelData.title)
-                                                              : i18nd("plasma-system-extensions", "TPM unlock for %1…", drive.modelData.title)
+                            display: page.width < Kirigami.Units.gridUnit * 24 ? Controls.AbstractButton.TextOnly : Controls.AbstractButton.TextBesideIcon
+                            text: i18nd("plasma-system-extensions", "TPM unlock…")
+                            Accessible.name: drive.modelData.systemDrive
+                                ? i18nd("plasma-system-extensions", "TPM unlock for system drive %1…", drive.modelData.title)
+                                : i18nd("plasma-system-extensions", "TPM unlock for %1…", drive.modelData.title)
                             enabled: !kcm.busy
                             onClicked: kcm.manage(drive.modelData.title, drive.modelData.luks.number, drive.modelData.luks.uuid, "tpm")
                         }
                         Controls.Label {
+                            objectName: "driveName"
                             Layout.fillWidth: true
+                            Layout.preferredWidth: 1
+                            text: drive.modelData.systemDrive ? i18nd("plasma-system-extensions", "System drive") + "\n" + drive.modelData.title
+                                                              : drive.modelData.title
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                        Controls.Label {
+                            objectName: "driveLocation"
+                            Layout.fillWidth: true
+                            Layout.preferredWidth: 1
                             text: drive.modelData.location ?? ""
                             textFormat: Text.PlainText
                             wrapMode: Text.Wrap

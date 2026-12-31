@@ -41,6 +41,7 @@ struct Evidence {
     QString sleepGrub, sleepInit, sleepPolicy, sleepError;
     Reading systemSleep;
     QStringList sleepModes;
+    QString sleepModesError;
     bool automaticResume = false;
     QString rootFs, rootIdentity, newPath, newBacking, fileIssue;
     qint64 freeBytes = -1;

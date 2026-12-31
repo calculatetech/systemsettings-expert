@@ -3,9 +3,9 @@
 **Manage swap, hibernation and encrypted drives from KDE System Settings.** When memory runs low, Linux can move less-used data out of RAM. Open **Virtual Memory**, turn on **Enable swap** in the upper right, review the suggested storage and size, then choose **Apply**.
 
 - **Overview** reuses an eligible swap area or offers a new file. You can adjust the file size and allow room for hibernation.
-- **Swap Methods** explains what your machine supports. A fully partitioned disk can still have space for a file.
-- **Advanced** lets you select a specific area, link or separate current and startup priorities and adjust zswap compression for this session.
-- **Hibernation** can create storage, repair the resume location after a swap file moves and set how long to suspend before hibernating. The switch in the header unlocks these settings.
+- **Swap Methods** shows which options are available. Expand a row to find out why. A fully partitioned disk can still have space for a file.
+- **Advanced** lets you edit a proposed file straight away, set separate priorities for now and startup, and adjust zswap until restart. Opening the tab leaves your settings unchanged.
+- **Hibernation** shows whether you can hibernate now. Use the switch in the header to set up storage, repair the resume location after a swap file moves or choose how long to suspend before hibernating.
 - **Disk Encryption** shows where each encrypted drive is mounted. Add a security key, make a recovery key or set a data drive to unlock when Linux starts.
 - **Trusted Platform Module** can unlock a supported system drive at startup or open a data drive. Leave the PIN option on to require a PIN you choose.
 
