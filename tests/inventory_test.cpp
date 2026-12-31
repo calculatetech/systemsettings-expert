@@ -1196,6 +1196,142 @@ private Q_SLOTS:
         QVERIFY(!view["block"].toString().isEmpty());
     }
 
+    void zswapStartup()
+    {
+        const Reading service{"LoadState=loaded\nActiveState=active\nUnitFileState=static\nNeedDaemonReload=no\n"
+                              "ExecStart={ path=systemd-tmpfiles ; argv[]=systemd-tmpfiles --create --remove --boot --exclude-prefix=/dev ; }", {}};
+        const auto writer = "w! " + zswapParameter + " - - - - ";
+        const auto vendor = "# /usr/lib/tmpfiles.d/10-compression.conf\n" + writer;
+        auto rule = zswapBoot(0, {vendor + "on", {}}, service);
+        QCOMPARE(rule.value, 1);
+        QVERIFY(rule.stamp.isEmpty() && rule.error.contains("Another startup rule"));
+        const auto runtime = zswapBoot(0, {QString(vendor).replace("/usr/lib/", "/run/") + "on", {}}, service);
+        QCOMPARE(runtime.value, -2);
+        QVERIFY(runtime.stamp.isEmpty() && runtime.error.contains("temporary"));
+        rule = zswapBoot(1, {vendor + "N", {}}, service);
+        QCOMPARE(rule.value, 0);
+        const auto unrelated = QString("w /sys/module/zswap/parameters/compressor - - - - lzo");
+        QCOMPARE(zswapBoot(1, {vendor + "1\n" + unrelated, {}}, service).value, 1);
+        for (const auto &extra : {writer + "0", QString("w- \"/sys/module/zswap/parameters/enabled\" - - - - 1"),
+                                  QString("w! '/sys/module/zswap/parameters/enable[d]' - - - - 0")}) {
+            const auto conflict = zswapBoot(1, {vendor + "1\n" + unrelated + "\n" + extra, {}}, service);
+            QCOMPARE(conflict.value, -2);
+            QVERIFY(conflict.stamp.isEmpty() && conflict.error.contains("conflicting"));
+        }
+        rule = zswapBoot(1, {vendor + "1\n" + writer + "1\n" + writer + "0", {}}, service);
+        QVERIFY(rule.stamp.isEmpty() && rule.error.contains("conflicting"));
+        for (const auto &unit : {QString(), QString(service.text).replace("static", "masked"),
+                                 QString(service.text).replace("--boot", "-E"), QString(service.text).replace("active", "inactive")}) {
+            const auto blocked = zswapBoot(1, {vendor + "0", {}}, {unit, {}});
+            QCOMPARE(blocked.value, 0);
+            QVERIFY(blocked.stamp.isEmpty() && blocked.error.contains("systemd-tmpfiles-setup.service"));
+        }
+        rule = zswapBoot(1, {{}, "Permission denied"}, service);
+        QVERIFY(rule.stamp.isEmpty() && rule.error == "Permission denied");
+        QCOMPARE(rule.value, -2);
+        QCOMPARE(rule.updated(1), QByteArray("w! /sys/module/zswap/parameters/enabled - - - - 1\n"));
+        rule.original = "# untouched\r\n\tw /sys/module/zswap/parameters/enabled - - - - invalid \r\nd /run/keep 0755";
+        rule.line = 1;
+        QCOMPARE(rule.updated(0), QByteArray(rule.original).replace("invalid", "0"));
+        QCOMPARE(rule.updated(-1), QByteArray("# untouched\r\nd /run/keep 0755"));
+        rule.original = rule.updated(-1);
+        rule.line = 0;
+        rule.value = -1;
+        QCOMPARE(rule.updated(1), QByteArray("w! /sys/module/zswap/parameters/enabled - - - - 1\n") + rule.original);
+
+        auto &e = source.data;
+        const auto blocks = e.blocks.text;
+        e.blocks.text = R"({"blockdevices":[]})";
+        e.commandLine.text = R"(zswap.enabled=1 x="other zswap.enabled=1" zswap.enabled="0" -- zswap.enabled=1)";
+        QCOMPARE(e.zswapOption(), "zswap.enabled=0");
+        e.compression = 1;
+        e.zswap.stamp = "current";
+        e.zswap.original = "SENTINEL";
+        refresh();
+        auto *root = vm->mainUi();
+        auto *form = root->findChild<QObject *>("swapSettings");
+        auto *tabs = root->findChild<QObject *>("swapTabs");
+        auto *now = root->findChild<QQuickItem *>("zswapNow");
+        auto *boot = root->findChild<QQuickItem *>("zswapBoot");
+        QVERIFY(form && tabs && now && boot);
+        auto &view = Inventory::instance().setup;
+        QVERIFY(view["choices"].toList().isEmpty());
+        QVERIFY(!QJsonDocument::fromVariant(view).toJson().contains("SENTINEL"));
+        QVERIFY(view["methods"].toList().at(6).toMap()["detail"].toString().contains("zswap.enabled=0"));
+        tabs->setProperty("currentIndex", 2);
+        QVERIFY(now->isVisible() && now->isEnabled() && now->property("checked").toBool());
+        QVERIFY(boot->isVisible() && boot->isEnabled());
+        QCOMPARE(boot->property("displayText").toString(), "System default");
+        QVERIFY(!form->property("changed").toBool());
+        auto select = [&](int index) {
+            QVERIFY(QMetaObject::invokeMethod(boot, "activated", Q_ARG(int, index)));
+        };
+        select(2);
+        QVERIFY(form->property("cacheOnly").toBool() && form->property("issue").toString().isEmpty());
+        QVERIFY(labels(root).contains("Disable zswap at startup."));
+        QVERIFY(now->property("checked").toBool() && !form->property("liveChanged").toBool());
+        tabs->setProperty("currentIndex", 0);
+        QVERIFY(labels(root).contains("Disable zswap at startup."));
+        vm->load();
+        tabs->setProperty("currentIndex", 2);
+        QCOMPARE(boot->property("displayText").toString(), "System default");
+        tabs->setProperty("currentIndex", 0);
+        e.zswap.value = 0;
+        e.fstab.error = "Permission denied";
+        refresh();
+        tabs->setProperty("currentIndex", 2);
+        QCOMPARE(boot->property("displayText").toString(), "Off");
+        select(1);
+        QVERIFY(form->property("cacheOnly").toBool() && form->property("issue").toString().isEmpty());
+        e.fstab.error.clear();
+        e.blocks.text = blocks;
+        e.fstabBytes = "UUID=swap-id none swap pri=bad 0 0\n";
+        e.fstab.text = e.fstabBytes;
+        e.newPath = "/fixture.swap";
+        e.newBacking = "/dev/vda1";
+        e.freeBytes = 20LL << 30;
+        e.rootFs = "ext4";
+        tabs->setProperty("currentIndex", 0);
+        refresh();
+        tabs->setProperty("currentIndex", 2);
+        QVERIFY(form->property("issue").toString().contains("invalid swap priority"));
+        select(0);
+        QVERIFY(form->property("cacheOnly").toBool() && form->property("issue").toString().isEmpty());
+        now->setProperty("checked", false);
+        QVERIFY(QMetaObject::invokeMethod(now, "toggled"));
+        auto *area = root->findChild<QObject *>("swapArea");
+        const int last = view["choices"].toList().size() - 1;
+        QVERIFY(area && last > 0 && QMetaObject::invokeMethod(area, "activated", Q_ARG(int, last)));
+        QVERIFY(form->property("creating").toBool() && form->property("areaChanged").toBool());
+        QVERIFY(labels(root).join('|').contains("Create /fixture.swap"));
+        QVERIFY(labels(root).contains("Disable zswap until restart."));
+        QVERIFY(labels(root).contains("Use the system default for zswap at startup."));
+        vm->defaults();
+        QCOMPARE(boot->property("displayText").toString(), "Off");
+        QVERIFY(!form->property("bootChanged").toBool());
+        tabs->setProperty("currentIndex", 0);
+        e.zswap.value = -2;
+        refresh();
+        tabs->setProperty("currentIndex", 2);
+        QVERIFY(boot->isEnabled() && labels(root).join('|').contains("startup value is invalid"));
+        select(1);
+        QVERIFY(form->property("cacheOnly").toBool() && labels(root).contains("Enable zswap at startup."));
+        tabs->setProperty("currentIndex", 0);
+        e.zswap.stamp.clear();
+        e.zswap.error = "Permission denied";
+        refresh();
+        tabs->setProperty("currentIndex", 2);
+        QVERIFY(!boot->isEnabled() && now->isEnabled() && labels(root).contains("Permission denied"));
+        tabs->setProperty("currentIndex", 0);
+        e.compression = -1;
+        e.compressionError = "Unavailable";
+        refresh();
+        QCOMPARE(view["methods"].toList().at(6).toMap()["available"], false);
+        e.compressionError = "Permission denied";
+        refresh();
+        QVERIFY(!view["methods"].toList().at(6).toMap()["available"].isValid());
+    }
+
     void swapStartup()
     {
         auto &e = source.data;
@@ -1277,7 +1413,11 @@ private Q_SLOTS:
         QVERIFY(form);
         form->setProperty("cache", true);
         QCOMPARE(form->property("startupPriority").toInt(), 7);
-        QVERIFY(labels(vm->mainUi()).join('|').contains("Current priority 3 · Startup priority 7"));
+        QVERIFY(labels(vm->mainUi()).contains("Enable zswap until restart."));
+        QVERIFY(!labels(vm->mainUi()).join('|').contains("Current priority 3 · Startup priority 7"));
+        QVERIFY(form->property("cacheOnly").toBool() && !form->property("restart").toBool());
+        form->setProperty("bootPriority", 8);
+        QVERIFY(labels(vm->mainUi()).join('|').contains("Current priority 3 · Startup priority 8"));
         QVERIFY(!form->property("linked").toBool());
         vm->load();
         auto *link = form->findChild<QObject *>("linkPriorities");

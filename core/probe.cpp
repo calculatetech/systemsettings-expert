@@ -69,6 +69,8 @@ Reading run(const QString &program, const QStringList &args)
     QProcess process;
     auto environment = QProcessEnvironment::systemEnvironment();
     environment.insert("LC_ALL", "C");
+    environment.insert("SYSTEMD_COLORS", "0");
+    environment.insert("SYSTEMD_URLIFY", "0");
     process.setProcessEnvironment(environment);
     process.start(program, args, QIODevice::ReadOnly);
     if (!process.waitForStarted())
@@ -549,6 +551,7 @@ Evidence Probe::collect() const
         e.sleepError = i18n("Check existing systemd sleep overrides before changing policy.");
     swapUnits(e);
     probeSetup(e);
+    readZswap(e);
     for (const auto service : {"zramswap.service", "zram-config.service"}) {
         const auto state = run("/usr/bin/systemctl", {"--root=/", "is-enabled", service}).text;
         if (state == "enabled" || state == "enabled-runtime") {
@@ -574,6 +577,27 @@ Evidence Probe::collect() const
         e.logind.error = reply.error().type() == QDBusError::AccessDenied
             ? i18n("Permission denied") : i18n("Cannot contact systemd-logind");
     return e;
+}
+
+void Probe::readZswap(Evidence &e)
+{
+    const auto denied = i18n("Permission denied") + ". " + i18n("Choose Check as Administrator to read protected information.");
+    const auto live = readFile(zswapParameter);
+    if (live.text != "Y" && live.text != "N") {
+        e.compressionError = live.error.isEmpty() ? i18n("Unknown format") : live.error;
+        e.zswap.value = -2;
+        if (live.error == i18n("Permission denied"))
+            e.zswap.error = denied;
+        return;
+    }
+    e.compression = live.text == "Y";
+    const QString tool = "/usr/bin/systemd-tmpfiles";
+    auto rules = run(tool, {"--tldr", "--no-pager"});
+    if (rules.error == i18n("Permission denied for %1", tool))
+        rules.error = denied;
+    const auto service = run("/usr/bin/systemctl", {"show", "-p", "LoadState,ActiveState,UnitFileState,ExecStart,NeedDaemonReload",
+                                                   "systemd-tmpfiles-setup.service"});
+    e.zswap = zswapBoot(e.compression, rules, service);
 }
 
 int Probe::delayMinutes(const QString &duration)

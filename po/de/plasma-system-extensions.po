@@ -538,9 +538,6 @@ msgstr "Kein geladenes zram-Modul erkannt. Unterstützung unbekannt."
 msgid "Disk cache (zswap)"
 msgstr "Zwischenspeicher für die Auslagerung (zswap)"
 
-msgid "Unavailable or inaccessible."
-msgstr "Nicht verfügbar oder kein Zugriff."
-
 msgid "Enabled. Compresses pages before writing to swap."
 msgstr "Aktiviert. Komprimiert Speicherseiten vor der Auslagerung."
 
@@ -739,8 +736,8 @@ msgstr "Erweitert"
 msgid "Zram is active or configured. Adding disk swap in Advanced can slow the system under memory pressure."
 msgstr "Zram ist aktiv oder eingerichtet. Zusätzlicher Auslagerungsspeicher auf einem Datenträger kann das System bei Speicherknappheit verlangsamen."
 
-msgid "Swap is active elsewhere. Advanced settings affect only the selected area."
-msgstr "Anderer Auslagerungsspeicher ist aktiv. Erweiterte Einstellungen gelten nur für den gewählten Bereich."
+msgid "Swap is active elsewhere. Select an area in Advanced to change it."
+msgstr "Anderer Auslagerungsspeicher ist aktiv. Wählen Sie unter „Erweitert“ den Bereich aus, den Sie ändern möchten."
 
 msgid "Swap area:"
 msgstr "Auslagerungsbereich:"
@@ -769,8 +766,14 @@ msgstr "Beim Start dieselbe Priorität verwenden"
 msgid "Startup priority:"
 msgstr "Priorität beim Start:"
 
-msgid "Use zswap for this session (system-wide)"
-msgstr "Zswap für diese Sitzung verwenden (systemweit)"
+msgid "Use zswap now (system-wide)"
+msgstr "Zswap jetzt verwenden (systemweit)"
+
+msgid "Zswap at startup:"
+msgstr "Zswap beim Start:"
+
+msgid "The zswap startup value is invalid. Choose a replacement."
+msgstr "Die Starteinstellung für Zswap ist ungültig. Wählen Sie einen neuen Wert."
 
 msgid "Suggested %1 GiB for rounded RAM plus 1 GiB. This reserves space only. Configure resume separately."
 msgstr "Vorschlag von %1 GiB für aufgerundeten Arbeitsspeicher plus 1 GiB. Richten Sie die Wiederaufnahme separat ein."
@@ -778,8 +781,8 @@ msgstr "Vorschlag von %1 GiB für aufgerundeten Arbeitsspeicher plus 1 GiB. Rich
 msgid "Suggested %1 GiB for %2 GiB of RAM. Start with a quarter of RAM, between 2 and 8 GiB."
 msgstr "Vorschlag von %1 GiB für %2 GiB RAM. Beginnen Sie mit einem Viertel des RAM, zwischen 2 und 8 GiB."
 
-msgid "Higher priorities are used first. Changing an active priority restarts that area. Selecting another area discards pending edits."
-msgstr "Höhere Prioritäten werden zuerst verwendet. Eine Änderung der aktiven Priorität startet den Bereich neu. Die Auswahl eines anderen Bereichs verwirft ausstehende Änderungen."
+msgid "Higher priorities are used first. Changing an active priority restarts that area. Selecting another area discards edits to this area."
+msgstr "Bereiche mit höherer Priorität haben Vorrang. Eine Änderung der aktiven Priorität startet den Bereich neu. Beim Wechsel zu einem anderen Bereich gehen die Änderungen an diesem Bereich verloren."
 
 msgid "Replace %1 (%2 GiB) with a %3 GiB file. Swap will stop briefly. Save your work first."
 msgstr "%1 (%2 GiB) durch eine Datei mit %3 GiB ersetzen. Die Auslagerung wird kurz angehalten. Speichern Sie zuerst Ihre Arbeit."
@@ -811,11 +814,20 @@ msgstr "Aktuelle Priorität %1 · Startpriorität %2"
 msgid "Priority %1"
 msgstr "Priorität %1"
 
-msgid " · zswap on until restart"
-msgstr " · zswap bis zum Neustart aktiviert"
+msgid "Enable zswap until restart."
+msgstr "Zswap bis zum Neustart aktivieren."
 
-msgid " · zswap off until restart"
-msgstr " · zswap bis zum Neustart deaktiviert"
+msgid "Disable zswap until restart."
+msgstr "Zswap bis zum Neustart deaktivieren."
+
+msgid "Use the system default for zswap at startup."
+msgstr "Beim Start die Systemvorgabe für Zswap verwenden."
+
+msgid "Enable zswap at startup."
+msgstr "Zswap beim Start aktivieren."
+
+msgid "Disable zswap at startup."
+msgstr "Zswap beim Start deaktivieren."
 
 msgid "Swap will stop temporarily or until enabled again. Save your work first."
 msgstr "Die Auslagerung wird vorübergehend oder bis zur nächsten Aktivierung beendet. Speichern Sie zuerst Ihre Arbeit."
@@ -1671,3 +1683,21 @@ msgstr "Methode"
 
 msgid "System drive"
 msgstr "Systemlaufwerk"
+
+msgid "Check for conflicting zswap rules in tmpfiles.d."
+msgstr "Prüfen Sie, ob sich die Zswap-Regeln in tmpfiles.d widersprechen."
+
+msgid "Cannot safely edit the zswap startup rule. Check the file and its permissions in /etc/tmpfiles.d."
+msgstr "Die Zswap-Startregel lässt sich nicht sicher ändern. Prüfen Sie die Datei und ihre Berechtigungen in /etc/tmpfiles.d."
+
+msgid "Zswap startup settings need systemd-tmpfiles-setup.service. Check that it runs at startup."
+msgstr "Die Zswap-Starteinstellungen erfordern systemd-tmpfiles-setup.service. Prüfen Sie, ob dieser Dienst beim Systemstart läuft."
+
+msgid "Another startup rule controls zswap. Check tmpfiles.d."
+msgstr "Eine andere Startregel steuert Zswap. Prüfen Sie tmpfiles.d."
+
+msgid "A temporary rule controls zswap. Check /run/tmpfiles.d."
+msgstr "Eine temporäre Regel steuert Zswap. Prüfen Sie /run/tmpfiles.d."
+
+msgid "Kernel option at this boot: %1"
+msgstr "Kernel-Option bei diesem Start: %1"

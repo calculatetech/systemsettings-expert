@@ -23,6 +23,11 @@ ColumnLayout {
     property bool linked: true
     property bool repairPriority: false
     property bool cache: false
+    property bool explicitCache: false
+    readonly property var zswap: dataSet.zswap || ({})
+    property int cacheBoot: -1
+    readonly property bool liveChanged: dataSet.compression >= 0 && cache !== !!dataSet.compression
+    readonly property bool bootChanged: !!zswap.stamp && cacheBoot !== zswap.boot
     property bool hibernate: false
     property int sizeGiB: 1
     readonly property int suggested: hibernate ? dataSet.sleep || 1 : dataSet.normal || 1
@@ -33,15 +38,16 @@ ColumnLayout {
     readonly property bool headerChecked: !advanced && manual ? dataSet.active > 0 : enabledNow || drafting
     readonly property bool canToggle: !!target && (!manual || advanced)
     readonly property bool resizing: !!target?.size && enabledNow && sizeGiB !== target.size
-    readonly property bool changed: repairPriority || resizing || settingsChanged
-    readonly property bool settingsChanged: !!target && (enabledNow !== target.active || atBoot !== target.boot
-        || (enabledNow && priority !== target.priority) || (atBoot && startupPriority !== target.bootPriority)
-        || (dataSet.compression >= 0 && cache !== !!dataSet.compression))
+    readonly property bool areaChanged: !!target && (repairPriority || enabledNow !== target.active || atBoot !== target.boot
+        || (enabledNow && priority !== target.priority) || (atBoot && startupPriority !== target.bootPriority))
+    readonly property bool settingsChanged: areaChanged || liveChanged || bootChanged
+    readonly property bool changed: resizing || settingsChanged
+    readonly property bool cacheOnly: changed && !resizing && !areaChanged
     readonly property bool repairInactive: repairPriority && !enabledNow && (!target?.file || !atBoot)
     readonly property int startupPriority: linked ? priority : bootPriority
     readonly property bool restart: !!target && target.active && (!enabledNow || priority !== target.priority)
     readonly property bool manual: !!dataSet.zram || dataSet.active > (target?.active ? 1 : 0)
-    readonly property string issue: dataSet.block || (!target ? i18nd("plasma-system-extensions", "No suitable swap area is available. Check Swap Methods.")
+    readonly property string issue: cacheOnly ? "" : dataSet.block || (!target ? i18nd("plasma-system-extensions", "No suitable swap area is available. Check Swap Methods.")
         : dataSet.protectAuto > (target.active || target.boot ? 1 : 0) && ((!target.active && enabledNow) || (!target.boot && atBoot))
             ? i18nd("plasma-system-extensions", "Sleep settings may depend on swap. Check Hibernation before adding another area.")
         : target.invalidPriority && !repairPriority ? i18nd("plasma-system-extensions", "Correct the invalid swap priority before applying changes.")
@@ -65,7 +71,12 @@ ColumnLayout {
         priority = target?.priority ?? -1
         bootPriority = target?.bootPriority ?? -1
         linked = !target?.configured || priority === bootPriority
-        cache = dataSet.compression === 1
+        if (!selected) {
+            explicitCache = false
+            cacheBoot = zswap.boot ?? -1
+        }
+        if (!explicitCache)
+            cache = dataSet.compression === 1
         hibernate = false
         sizeGiB = target?.size || suggested
     }
@@ -74,7 +85,7 @@ ColumnLayout {
         enabledNow = on
         if (!advanced || (creating && !on))
             atBoot = on
-        if (!advanced && dataSet.compression >= 0 && !dataSet.zram)
+        if (!advanced && !explicitCache && dataSet.compression >= 0 && !dataSet.zram)
             cache = on || dataSet.compression === 1
     }
     Component.onCompleted: selectArea(dataSet.selected || 0)
@@ -95,9 +106,13 @@ ColumnLayout {
                 kcm.result = form.issue
             else if (form.pending && form.resizing)
                 kcm.resizeSwap(form.target.stamp, form.sizeGiB)
-            else if (form.pending)
-                kcm.submit(form.target.stamp, form.creating ? form.sizeGiB : 0, form.enabledNow,
-                           form.atBoot, form.priority, form.startupPriority, form.dataSet.compression < 0 ? -1 : Number(form.cache))
+            else if (form.pending) {
+                const area = form.areaChanged
+                kcm.submit(area ? form.target.stamp : "", area && form.creating ? form.sizeGiB : 0,
+                           area && form.enabledNow, area && form.atBoot, area ? form.priority : -1, area ? form.startupPriority : -1,
+                           form.dataSet.compression < 0 ? -1 : Number(form.cache),
+                           form.bootChanged ? form.zswap.stamp : "", form.bootChanged ? form.cacheBoot : -1)
+            }
         }
     }
 
@@ -201,7 +216,7 @@ ColumnLayout {
             visible: form.manual
             text: form.dataSet.zram
                 ? i18nd("plasma-system-extensions", "Zram is active or configured. Adding disk swap in Advanced can slow the system under memory pressure.")
-                : i18nd("plasma-system-extensions", "Swap is active elsewhere. Advanced settings affect only the selected area.")
+                : i18nd("plasma-system-extensions", "Swap is active elsewhere. Select an area in Advanced to change it.")
         }
         Controls.CheckBox {
             objectName: "repairPriority"
@@ -300,13 +315,6 @@ ColumnLayout {
                     form.linked = false
                 }
             }
-            Controls.CheckBox {
-                enabled: form.enabledNow
-                visible: form.advanced && form.dataSet.compression >= 0
-                text: i18nd("plasma-system-extensions", "Use zswap for this session (system-wide)")
-                checked: form.cache
-                onToggled: form.cache = checked
-            }
         }
         Note {
             visible: form.creating && (!form.manual || form.advanced)
@@ -315,8 +323,40 @@ ColumnLayout {
                 : i18nd("plasma-system-extensions", "Suggested %1 GiB for %2 GiB of RAM. Start with a quarter of RAM, between 2 and 8 GiB.", form.suggested, form.dataSet.ram || 0)
         }
         Note {
-            visible: form.advanced
-            text: i18nd("plasma-system-extensions", "Higher priorities are used first. Changing an active priority restarts that area. Selecting another area discards pending edits.")
+            visible: form.advanced && !!form.target
+            text: i18nd("plasma-system-extensions", "Higher priorities are used first. Changing an active priority restarts that area. Selecting another area discards edits to this area.")
+        }
+        Kirigami.Separator {
+            Layout.fillWidth: true
+            visible: form.advanced && !!form.target && form.dataSet.compression >= 0
+        }
+        Kirigami.FormLayout {
+            Layout.fillWidth: true
+            visible: form.advanced && form.dataSet.compression >= 0
+            Controls.CheckBox {
+                objectName: "zswapNow"
+                text: i18nd("plasma-system-extensions", "Use zswap now (system-wide)")
+                checked: form.cache
+                onToggled: {
+                    form.explicitCache = true
+                    form.cache = checked
+                }
+            }
+            Controls.ComboBox {
+                objectName: "zswapBoot"
+                Kirigami.FormData.label: i18nd("plasma-system-extensions", "Zswap at startup:")
+                readonly property var values: [-1, 1, 0]
+                model: [i18nd("plasma-system-extensions", "System default"), i18nd("plasma-system-extensions", "On"), i18nd("plasma-system-extensions", "Off")]
+                enabled: !!form.zswap.stamp
+                currentIndex: values.indexOf(form.cacheBoot)
+                displayText: currentIndex >= 0 ? currentText : i18nd("plasma-system-extensions", "Unknown")
+                onActivated: i => form.cacheBoot = values[i]
+            }
+        }
+        Note {
+            visible: form.advanced && text.length > 0
+            text: form.zswap.error || (form.cacheBoot === -2 && form.zswap.stamp
+                  ? i18nd("plasma-system-extensions", "The zswap startup value is invalid. Choose a replacement.") : "")
         }
     }
     Note {
@@ -331,16 +371,28 @@ ColumnLayout {
     }
     Note {
         visible: form.settingsChanged && !form.issue
-        text: i18nd("plasma-system-extensions", "Review before Apply") + "\n"
-            + (form.creating ? i18nd("plasma-system-extensions", "Create %1 (%2 GiB).", form.target.path, form.sizeGiB) : form.target?.path || "") + "\n"
+        text: i18nd("plasma-system-extensions", "Review before Apply")
+        font.bold: true
+    }
+    Note {
+        visible: form.areaChanged && !form.issue
+        text: (form.creating ? i18nd("plasma-system-extensions", "Create %1 (%2 GiB).", form.target.path, form.sizeGiB) : form.target?.path || "") + "\n"
             + (form.enabledNow ? i18nd("plasma-system-extensions", "Active now") : i18nd("plasma-system-extensions", "Inactive now")) + " · "
             + (form.atBoot ? i18nd("plasma-system-extensions", "On at startup") : i18nd("plasma-system-extensions", "Off at startup")) + "\n"
             + (form.enabledNow && form.atBoot && form.startupPriority !== form.priority
                 ? i18nd("plasma-system-extensions", "Current priority %1 · Startup priority %2", form.priority, form.startupPriority)
                 : i18nd("plasma-system-extensions", "Priority %1", form.enabledNow ? form.priority : form.startupPriority))
-            + (form.dataSet.compression < 0 ? "" : form.cache ? i18nd("plasma-system-extensions", " · zswap on until restart") : i18nd("plasma-system-extensions", " · zswap off until restart"))
             + (form.restart ? "\n" + i18nd("plasma-system-extensions", "Swap will stop temporarily or until enabled again. Save your work first.") : "")
             + "\n" + i18nd("plasma-system-extensions", "Disk swap may expose memory contents on unencrypted storage. Disabling swap keeps the file.")
+    }
+    Note {
+        visible: form.liveChanged && !form.issue
+        text: form.cache ? i18nd("plasma-system-extensions", "Enable zswap until restart.") : i18nd("plasma-system-extensions", "Disable zswap until restart.")
+    }
+    Note {
+        visible: form.bootChanged && !form.issue
+        text: form.cacheBoot < 0 ? i18nd("plasma-system-extensions", "Use the system default for zswap at startup.")
+            : form.cacheBoot ? i18nd("plasma-system-extensions", "Enable zswap at startup.") : i18nd("plasma-system-extensions", "Disable zswap at startup.")
     }
     Kirigami.Separator { visible: form.overview; Layout.fillWidth: true }
 }

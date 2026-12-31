@@ -81,6 +81,17 @@ Start with a snapshot of a disposable desktop. [Build and install the packages f
 
 A failed save displays a warning before the shell can close. If you used **Apply** and declined authorization, your edits remain available. If you used **OK**, the standalone shell can close after you acknowledge the warning. When the outcome is uncertain, check the refreshed state before trying again.
 
+### Test zswap at startup
+
+[Zswap](https://docs.kernel.org/admin-guide/mm/zswap.html) compresses data in RAM before Linux sends it to swap. Both controls in **Virtual Memory → Advanced** affect the whole system. **Use zswap now** changes the running kernel. **Zswap at startup** uses a [boot-only rule](https://manpages.debian.org/trixie/systemd/tmpfiles.d.5.en.html) that systemd applies after the kernel starts. The page leaves the kernel command line and startup image alone. Another service can change zswap later.
+
+1. In a disposable guest, check `cat /sys/module/zswap/parameters/enabled` for the live value, `Y` or `N`. Record `cat /proc/sys/kernel/random/boot_id`, `swapon --show` and the swap entries in `/etc/fstab`. Under **Swap Methods**, expand **Disk cache (zswap)** to see any recognized `zswap.enabled=` option from this boot.
+2. With a new file proposed, change only **Use zswap now**. Check the preview and choose **Apply**. Verify the live value changed and no file appeared. Change only **Zswap at startup**. Cancel authorization once. Your choices should stay on screen. Apply again and authorize. Check that the live value, active swap and `/etc/fstab` stayed the same.
+3. Check the effective rules with `systemd-tmpfiles --cat-config | grep -F /sys/module/zswap/parameters/enabled`. A new rule goes in `/etc/tmpfiles.d/90-plasma-zswap.conf`. Restart the guest. Verify the boot ID changed and the live value matches **On** or **Off**. Try the other setting, then **System default**. The last choice removes the override so the system’s own settings apply at the next boot.
+4. Try an existing root-owned rule under `/etc/tmpfiles.d` with a single `w` or `w!` entry for that same path. Use **Check as Administrator…** if the file is private. Correct an invalid value, return to **System default**, then select **On** again. Check that comments, unrelated entries, permissions and any mask over a distribution file survive. Change the rule outside the page before Apply and confirm the service refuses the stale edit.
+5. Try conflicting rules, a rule supplied by the distribution or a masked `systemd-tmpfiles-setup.service`. Startup editing should be unavailable. A temporary rule in `/run/tmpfiles.d` should show **Unknown** for startup. The live switch should still work.
+6. Select a swap area and change its priority and zswap together. Verify the service requires permission for both. Apply a resize separately.
+
 ### Test resizing and hibernation
 
 Use a disposable Debian 13 guest with GRUB, initramfs-tools and systemd. Keep a bootable snapshot. Install both pages or try Hibernation alone. In each page, the switch at the top right unlocks the controls. You can still inspect storage when it is off. Virtual Memory also lets you select another area. Enable Hibernation to choose its resume target.
@@ -202,9 +213,13 @@ Both tests used matching OS identities in the installed system and its startup i
 
 The [service](../helper/main.cpp) creates `/pse.swap` on ext4 or XFS and `/pse-swap/swapfile` in a separate subvolume on single-device Btrfs. On read-only or OSTree systems it uses the corresponding location under a separately mounted, writable `/var`. Only an active private file in one of those locations can be replaced. The service checks the signature, owner, size, startup settings and available space. An inactive file without a startup entry has no verified swap identity. After disabling a temporary file, an administrator must verify it before reuse. It accepts existing private swap files under trusted root-owned directories, swap partitions and LVM volumes with unique UUIDs. It checks the swap signature again before use. When adding an inactive file to startup, activate it now as well so Linux can check its allocation. Unsupported startup options, ambiguous labels, duplicate entries and external swap units can prevent changes. If a systemd swap drop-in is present, the service blocks edits because the effective settings may differ from fstab.
 
-The [zswap cache](https://docs.kernel.org/admin-guide/mm/zswap.html) affects the whole system until reboot. The default follows [Chris Down’s guidance](https://chrisdown.name/2026/03/24/zswap-vs-zram-when-to-use-what.html) for disk swap. It leaves active and configured zram alone. Even with no active zram, an enabled zramswap or zram-config service or a device section in systemd-zram-generator configuration moves disk setup to Advanced. This conservative check can also flag a generator section that is disabled by a size expression. If you explicitly add disk swap alongside zram, check for memory pressure. Immediately before stopping swap, including during rollback, the service reads the current target usage and available RAM again. It requires enough available RAM for the used swap plus 512 MiB, without counting other swap as free RAM. Possible resume settings conservatively block swapoff or disabling startup, even when the exact target cannot be identified.
+The suggested live zswap setting follows [Chris Down’s guidance](https://chrisdown.name/2026/03/24/zswap-vs-zram-when-to-use-what.html) for disk swap. It leaves active and configured zram alone. Even with no active zram, an enabled zramswap or zram-config service or a device section in systemd-zram-generator configuration moves disk setup to Advanced. This conservative check can also flag a generator section that is disabled by a size expression. If you explicitly add disk swap alongside zram, check for memory pressure.
 
-A change that affects startup backs up `/etc/fstab` in `/var/lib/plasma-system-extensions/fstab.before`. The service tries to undo a failed operation. If the protected `pending` file remains, it blocks further requests. Before rebooting, have an administrator compare the recorded target, prior active flag, priority and zswap state with current settings. Check the backup belongs to that change before restoring individual entries. Preserve later administrator edits. Never unlink active swap. Clear the journal only after verifying recovery.
+Immediately before stopping swap, including during rollback, the service reads the current target usage and available RAM again. It requires enough available RAM for the used swap plus 512 MiB, without counting other swap as free RAM. Possible resume settings conservatively block swapoff or disabling startup, even when the exact target cannot be identified.
+
+Before editing `/etc/fstab`, the service backs it up in `/var/lib/plasma-system-extensions/fstab.before`. A zswap-only change leaves `/etc/fstab` alone. For a startup rule, the journal records the file path and the backup path, or `-` for a new file.
+
+The service tries to undo a failed operation. If the protected `pending` file remains, it blocks further requests. Before rebooting, have an administrator compare the recorded target, prior active flag, priority and zswap state with current settings. Check the backup belongs to that change before restoring individual entries. Preserve later administrator edits. Never unlink active swap. Clear the journal only after verifying recovery.
 
 ## Debian 13 on amd64
 
@@ -256,6 +271,12 @@ grep -E '^(Name|X-KDE-System-Settings-Category)=' \
 Plasma 6.3 uses `system-administration` for System and `security-privacy` for Security & Privacy. Power Management is a page within System. Hibernation appears in that same category.
 
 ## What the checks showed
+
+### Zswap at startup
+
+Two networkless Debian 13 guests ran systemd 257. One had an active swap file. The other had a read-only root with writable settings and no swap. In each guest, **On** and **Off** overrode the opposite kernel option after a reboot. **System default** restored the original behavior. Each check compared the boot ID, live kernel value, active swap and startup files.
+
+Other guest checks covered an existing private rule, a masked distribution rule, conflicting rules, a stale edit and denied authorization. When a combined change failed while saving `/etc/fstab`, the helper restored the prior zswap value and startup rule. These checks used test authorization rules. They did not exercise a desktop password prompt.
 
 ### 1.0.0-rc.1
 

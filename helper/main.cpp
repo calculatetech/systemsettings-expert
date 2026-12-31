@@ -33,7 +33,7 @@
 namespace {
 const QString state = "/var/lib/plasma-system-extensions/";
 const QString table = "/etc/fstab";
-const QString cache = "/sys/module/zswap/parameters/enabled";
+const auto &cache = zswapParameter;
 
 bool run(const QString &program, QStringList args, QByteArray expected = {})
 {
@@ -51,12 +51,21 @@ bool matches(const QString &path, const QByteArray &bytes)
     return file.open(QIODevice::ReadOnly) && file.readAll() == bytes && file.error() == QFile::NoError;
 }
 
-bool replace(const QString &path, const QByteArray &bytes, const QByteArray &before = {})
+ZswapBoot currentRule()
+{
+    Evidence e;
+    Probe::readZswap(e);
+    return e.zswap;
+}
+
+bool replace(const QString &path, const QByteArray &bytes, const QByteArray &before = {}, const ZswapBoot *rule = nullptr)
 {
     QSaveFile file(path);
     if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.flush()
         || ((path == table || path == Sleep::policy) && QFileInfo::exists(path) && !preserveAttributes(path, file.handle()))
-        || fsync(file.handle()) || (path == table && !matches(table, before)) || !file.commit())
+        || (rule && (fchmod(file.handle(), rule->mode) || (rule->line >= 0 && !preserveAttributes(path, file.handle()))))
+        || fsync(file.handle()) || (path == table && !matches(table, before))
+        || (rule && currentRule().stamp != rule->stamp) || !file.commit())
         return false;
     return true;
 }
@@ -121,7 +130,7 @@ bool validExisting(const Target &target)
 // Keep the old boot files until both generators have succeeded.
 class BootUpdate
 {
-    struct Backup { QString path, saved; };
+    struct Backup { QString path, saved; std::optional<QByteArray> expected; };
     QList<Backup> backups;
 public:
     bool save(const QString &path)
@@ -141,10 +150,30 @@ public:
         return true;
     }
 
+    bool writeZswap(const ZswapBoot &rule, int requested)
+    {
+        if (rule.stamp.isEmpty() || (rule.line >= 0 && !preserveAttributes(rule.path)) || !save(rule.path))
+            return false;
+        const bool remove = requested == -1 && rule.removable;
+        const auto data = rule.updated(requested);
+        if (remove ? (currentRule().stamp != rule.stamp || !QFile::remove(rule.path))
+                   : !replace(rule.path, data, {}, &rule)) {
+            backups.removeLast();
+            return false;
+        }
+        backups.last().expected = remove ? QByteArray() : data.isEmpty() ? QByteArray("") : data;
+        return remove ? !QFileInfo::exists(rule.path) : matches(rule.path, data);
+    }
+
     bool restore()
     {
         bool ok = true;
         for (auto it = backups.crbegin(); it != backups.crend(); ++it) {
+            if (it->expected && (QFileInfo(it->path).isSymLink() || (it->expected->isNull()
+                    ? QFileInfo::exists(it->path) : !matches(it->path, *it->expected)))) {
+                ok = false;
+                continue;
+            }
             if (it->saved.isEmpty())
                 ok &= !QFile::exists(it->path) || QFile::remove(it->path);
             else {
@@ -265,8 +294,9 @@ public:
 };
 
 QString execute(const Setup &setup, const Target &target, int size, bool active, bool boot, int priority, int bootPriority, int zswap,
-                int minutes = -2, const QString &mode = {})
+                int minutes = -2, const QString &mode = {}, std::optional<int> startup = {})
 {
+    const bool cacheOnly = target.path.isEmpty() && minutes == -2;
     const bool resize = size && !target.create;
     const bool restart = target.active && (!active || resize || target.priority != priority);
     const QString output = resize ? target.path + ".replacement" : target.path;
@@ -278,7 +308,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         return syscall(SYS_renameat2, AT_FDCWD, path.constData(), AT_FDCWD, staged.constData(), RENAME_EXCHANGE) == 0;
     };
     const bool changeCache = setup.compression != zswap;
-    if (!setup.view["block"].toString().isEmpty() || priority < -1 || priority > 32767 || bootPriority < -1 || bootPriority > 32767
+    if ((!cacheOnly && !setup.view["block"].toString().isEmpty()) || priority < -1 || priority > 32767 || bootPriority < -1 || bootPriority > 32767
         || (changeCache && (setup.compression < 0 || zswap < 0 || zswap > 1))
         || ((target.create || resize) ? (!active || size < 1 || size > setup.limit) : size != 0))
         return i18n("Invalid or unavailable swap settings. Refresh and check available space.");
@@ -297,7 +327,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         || (setup.filesystem == "btrfs" && (!btrfsIssue(parent).isEmpty()
             || !run(btrfsTool(), {"subvolume", "show", parent})))))
         return i18n("Check the swap directory and remove any conflict with the replacement path.");
-    const auto updated = startupTable(setup, target, boot, bootPriority);
+    const auto updated = cacheOnly ? setup.fstab : startupTable(setup, target, boot, bootPriority);
     const bool edit = updated != setup.fstab;
     struct stat st {};
     if (edit && boot && !active && !target.active && target.number.isEmpty())
@@ -310,7 +340,7 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     if (lstat("/var/lib/plasma-system-extensions", &st) || !S_ISDIR(st.st_mode) || st.st_uid || (st.st_mode & 077)
         || QFile::exists(state + "pending"))
         return i18n("Check the recovery directory for an unfinished change before retrying.");
-    if (!matches(table, setup.fstab) || (edit && !replace(state + "fstab.before", setup.fstab))
+    if ((!cacheOnly && !matches(table, setup.fstab)) || (edit && !replace(state + "fstab.before", setup.fstab))
         || !replace(state + "pending", path + "\n" + QByteArray::number(target.active) + " "
                     + QByteArray::number(target.priority) + " " + QByteArray::number(setup.compression) + "\n"))
         return i18n("Startup settings changed or the backup failed. Refresh and try again.");
@@ -319,6 +349,8 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
     BootUpdate bootUpdate;
     bool exchanged = false, labelFailed = false;
     auto apply = [&]() -> bool {
+        if (startup && !bootUpdate.writeZswap(setup.zswap, *startup))
+            return false;
         if (target.create || resize) {
             if (setup.filesystem == "btrfs") {
                 if (!resize && !run(btrfsTool(), {"subvolume", "create", parent}))
@@ -381,15 +413,21 @@ QString execute(const Setup &setup, const Target &target, int size, bool active,
         }
         if (changeCache && !compression(zswap, cached))
             return false;
-        if (!verify(target.path, active, priority))
+        if (!cacheOnly && !verify(target.path, active, priority))
             return false;
         if (edit) {
             if (!replace(table, updated, setup.fstab))
                 return false;
             written = true;
         }
-        if (!matches(table, updated))
+        if (!cacheOnly && !matches(table, updated))
             return false;
+        if (startup) {
+            const auto confirmed = currentRule();
+            if (confirmed.value != *startup || !matches(cache, zswap ? "Y\n" : "N\n")
+                || (*startup >= 0 && (confirmed.path != setup.zswap.path || confirmed.stamp.isEmpty())))
+                return false;
+        }
         if (minutes >= -1) {
             const auto policy = setup.view["hibernation"].toMap();
             if (policy["policyOnly"].toBool()) {
@@ -555,26 +593,19 @@ public Q_SLOTS:
 
     QString Apply(QString stamp, int size, bool active, bool boot, int priority, int bootPriority, int zswap)
     {
-        idle.start();
-        if (!allowed(size == 0 ? "configure" : "create"))
-            return {};
-        Snapshot snapshot;
-        scan(snapshot, Probe());
-        auto setup = swapSetup(snapshot);
-        if (setup.compression != zswap) {
-            if (!allowed("compression"))
-                return {};
-            Snapshot fresh;
-            scan(fresh, Probe());
-            setup = swapSetup(fresh);
-        }
-        if (!connection().interface()->isServiceRegistered(message().service()).value())
-            return i18n("The requesting application closed.");
-        for (const auto &t : setup.targets) {
-            if (t.stamp == stamp && t.create == (size > 0))
-                return execute(setup, t, size, active, boot, priority, bootPriority, zswap);
-        }
-        return i18n("Swap or startup settings changed. Refresh and review the new settings.");
+        if (stamp.isEmpty())
+            return i18n("Swap or startup settings changed. Refresh and review the new settings.");
+        return applySwap(stamp, size, active, boot, priority, bootPriority, zswap);
+    }
+
+    QString ApplyZswap(QString stamp, int size, bool active, bool boot, int priority, int bootPriority,
+                       int zswap, QString startupStamp, int startup)
+    {
+        if (zswap < 0 || zswap > 1 || startup < -1 || startup > 1
+            || (startupStamp.isEmpty() && (startup != -1 || !stamp.isEmpty()))
+            || (stamp.isEmpty() && (size || active || boot || priority != -1 || bootPriority != -1)))
+            return i18n("Invalid or unavailable swap settings. Refresh and check available space.");
+        return applySwap(stamp, size, active, boot, priority, bootPriority, zswap, startupStamp, startup);
     }
     QString Review(QString stamp)
     {
@@ -683,6 +714,41 @@ public Q_SLOTS:
     }
 
 private:
+    QString applySwap(const QString &stamp, int size, bool active, bool boot, int priority, int bootPriority,
+                      int zswap, const QString &startupStamp = {}, int startup = -1)
+    {
+        idle.start();
+        const bool global = stamp.isEmpty();
+        const bool changeStartup = !startupStamp.isEmpty();
+        if ((!global && !allowed(size == 0 ? "configure" : "create"))
+            || ((global || changeStartup) && !allowed("compression")))
+            return {};
+        Snapshot snapshot;
+        scan(snapshot, Probe());
+        auto setup = swapSetup(snapshot);
+        if (!global && !changeStartup && setup.compression != zswap) {
+            if (!allowed("compression"))
+                return {};
+            Snapshot fresh;
+            scan(fresh, Probe());
+            setup = swapSetup(fresh);
+        }
+        if (!connection().interface()->isServiceRegistered(message().service()).value())
+            return i18n("The requesting application closed.");
+        const auto stale = i18n("Swap or startup settings changed. Refresh and review the new settings.");
+        if (changeStartup && (setup.zswap.stamp != startupStamp || setup.zswap.value == startup))
+            return stale;
+        const std::optional<int> setting = changeStartup ? std::optional(startup) : std::nullopt;
+        if (global)
+            return !changeStartup && setup.compression == zswap ? stale
+                : execute(setup, {}, 0, false, false, -1, -1, zswap, -2, {}, setting);
+        for (const auto &t : setup.targets) {
+            if (t.stamp == stamp && t.create == (size > 0))
+                return execute(setup, t, size, active, boot, priority, bootPriority, zswap, -2, {}, setting);
+        }
+        return stale;
+    }
+
     bool allowed(const QString &action)
     {
         const auto caller = message().service();

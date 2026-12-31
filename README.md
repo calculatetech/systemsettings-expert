@@ -4,7 +4,7 @@
 
 - **Overview** reuses an eligible swap area or offers a new file. You can adjust the file size and allow room for hibernation.
 - **Swap Methods** shows which options are available. Expand a row to find out why. A fully partitioned disk can still have space for a file.
-- **Advanced** lets you edit a proposed file straight away, set separate priorities for now and startup, and adjust zswap until restart. Opening the tab leaves your settings unchanged.
+- **Advanced** lets you edit a proposed file straight away and set separate priorities for now and startup. You can also choose when Linux uses zswap to compress data in memory before writing it to disk.
 - **Hibernation** shows whether you can hibernate now. Use the switch in the header to set up storage, repair the resume location after a swap file moves or choose how long to suspend before hibernating.
 - **Disk Encryption** shows where each encrypted drive is mounted. Add a security key, make a recovery key or set a data drive to unlock when Linux starts.
 - **Trusted Platform Module** can unlock a supported system drive at startup or open a data drive. Leave the PIN option on to require a PIN you choose.
@@ -18,6 +18,8 @@ Four searchable Plasma 6 pages share the same inventory. Each works independentl
 ## Already set up your computer?
 
 Choose **Refresh** to see changes made by your distribution, another tool or a terminal. Virtual Memory shows whether any swap is active. Advanced shows the selected area. If a startup priority is invalid, you can replace it without recreating the swap area.
+
+In **Virtual Memory → Advanced**, **Use zswap now** changes the running system. For the next boot, set **Zswap at startup** to **On** or **Off**. Choose **System default** to let Linux decide. You can change either setting without creating a swap file. The [startup option](docs/testing.md#test-zswap-at-startup) uses systemd and leaves your bootloader settings alone.
 
 Hibernation recognizes a running system with a matching resume device and active disk swap. You can change the switch, delay and mode while keeping an existing boot target. The page checks the current file location before enabling hibernation. If it cannot identify the target safely, check the details below the controls.
 

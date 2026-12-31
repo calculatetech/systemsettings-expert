@@ -100,9 +100,14 @@ public:
     Q_SIGNAL void saveRequested();
     Q_SIGNAL void snapshotChanged();
 
-    Q_INVOKABLE void submit(const QString &stamp, int size, bool active, bool boot, int priority, int bootPriority, int compression)
+    Q_INVOKABLE void submit(const QString &stamp, int size, bool active, bool boot, int priority, int bootPriority,
+                            int compression, const QString &startupStamp, int startup)
     {
-        send("Apply", {stamp, size, active, boot, priority, bootPriority, compression});
+        const QVariantList args{stamp, size, active, boot, priority, bootPriority, compression};
+        if (stamp.isEmpty() || !startupStamp.isEmpty())
+            send("ApplyZswap", args + QVariantList{startupStamp, startup});
+        else
+            send("Apply", args);
     }
     Q_INVOKABLE void resizeSwap(const QString &stamp, int size)
     {

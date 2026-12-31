@@ -14,6 +14,7 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <QStorageInfo>
+#include <fnmatch.h>
 #include <sys/stat.h>
 
 
@@ -157,13 +158,161 @@ void probeSetup(Evidence &e)
             e.fstab.error = i18n("Startup settings changed. Refresh and try again.");
     } else if (e.fstab.error.isEmpty())
         e.fstab.error = i18n("Cannot read startup settings.");
-    QFile zswap("/sys/module/zswap/parameters/enabled");
-    if (zswap.open(QIODevice::ReadOnly)) {
-        const auto value = zswap.readAll().trimmed();
-        if (value == "Y" || value == "N")
-            e.compression = value == "Y";
-    }
     e.zramSupport = QFileInfo::exists("/sys/module/zram");
+}
+
+namespace {
+const QString ruleDirectory = "/etc/tmpfiles.d/";
+const QString ruleName = "90-plasma-zswap.conf";
+const QString defaultRule = ruleDirectory + ruleName;
+const QStringList lowerDirs{"/run/tmpfiles.d/", "/usr/local/lib/tmpfiles.d/", "/usr/lib/tmpfiles.d/", "/lib/tmpfiles.d/"};
+
+bool tmpfilesRunsAtBoot(const QString &service)
+{
+    const auto lines = service.split('\n');
+    const auto commands = lines.filter("ExecStart=");
+    if (!lines.contains("LoadState=loaded") || !lines.contains("ActiveState=active") || service.contains("UnitFileState=masked")
+        || lines.contains("NeedDaemonReload=yes") || commands.size() != 1 || commands.first().count("argv[]=") != 1)
+        return false;
+    const auto args = commands.first().section("argv[]=", 1).section(" ;", 0, 0).split(' ');
+    return args.first().section('/', -1) == "systemd-tmpfiles" && args.contains("--boot") && args.contains("--create")
+        && std::ranges::all_of(args.mid(1), [](const auto &arg) {
+            return arg == "--create" || arg == "--boot" || arg == "--remove" || arg == "--exclude-prefix=/dev" || arg == "--graceful";
+        });
+}
+
+bool targetsZswap(const QString &line)
+{
+    const auto fields = line.simplified().remove('"').remove('\'').split(' ');
+    const auto &verb = fields.first();
+    if (!verb.startsWith('w') && !verb.startsWith('F') && !(verb.startsWith('f') && verb.contains('+')) && !verb.contains('\\'))
+        return false;
+    const auto target = fields.value(1);
+    // Escapes can spell the same path. Only a literal local rule is safe to edit.
+    return target.contains('\\') || fnmatch(QFile::encodeName(QDir::cleanPath(target)), QFile::encodeName(zswapParameter), FNM_PATHNAME) == 0;
+}
+}
+
+ZswapBoot zswapBoot(int compression, const Reading &rules, const Reading &service)
+{
+    ZswapBoot rule;
+    if (!rules.error.isEmpty()) {
+        rule.value = -2;
+        rule.error = rules.error;
+        return rule;
+    }
+    const auto conflict = i18n("Check for conflicting zswap rules in tmpfiles.d.");
+    const auto unsafe = i18n("Cannot safely edit the zswap startup rule. Check the file and its permissions in /etc/tmpfiles.d.");
+    QString source, entry;
+    for (const auto &raw : rules.text.split('\n')) {
+        const auto line = raw.trimmed();
+        if (line.startsWith("# /")) {
+            source = line.mid(2);
+            // A runtime mask disappears at the next boot. Check the rule it would expose.
+            if (source.startsWith(lowerDirs.first())) {
+                for (const auto &base : lowerDirs.mid(1)) {
+                    QFile lower(base + QFileInfo(source).fileName());
+                    if (!lower.exists())
+                        continue;
+                    if (!lower.open(QIODevice::ReadOnly) || std::ranges::any_of(QString::fromUtf8(lower.readAll()).split('\n'), targetsZswap)
+                        || lower.error() != QFile::NoError)
+                        return {-2, {}, {}, conflict};
+                    break;
+                }
+            }
+            continue;
+        }
+        if (!targetsZswap(line))
+            continue;
+        if (source.startsWith(lowerDirs.first()))
+            return {-2, {}, {}, i18n("A temporary rule controls zswap. Check /run/tmpfiles.d.")};
+        if (!entry.isEmpty())
+            return {-2, {}, {}, conflict};
+        entry = line;
+        rule.path = source;
+        auto fields = line.simplified().split(' ');
+        if (fields.size() != 7 || (fields[0] != "w" && fields[0] != "w!")
+            || fields[1] != zswapParameter || fields.mid(2, 4).join(' ') != "- - - -")
+            return {-2, {}, {}, conflict};
+        const auto flag = fields.last().toLower();
+        if (flag == "1" || flag == "y" || flag == "on" || flag == "yes")
+            rule.value = 1;
+        else if (flag == "0" || flag == "n" || flag == "off" || flag == "no")
+            rule.value = 0;
+        else
+            rule.value = -2;
+    }
+    if (!service.error.isEmpty() || !tmpfilesRunsAtBoot(service.text)) {
+        rule.error = i18n("Zswap startup settings need systemd-tmpfiles-setup.service. Check that it runs at startup.");
+        return rule;
+    }
+    static const QRegularExpression local(R"(^/etc/tmpfiles\.d/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*\.conf\z)");
+    const bool lower = std::ranges::any_of(lowerDirs, [](const auto &base) {
+        const QFileInfo info(base + ruleName);
+        return info.exists() || info.isSymLink();
+    });
+    if (entry.isEmpty())
+        rule.path = defaultRule;
+    if (!local.match(rule.path).hasMatch()) {
+        rule.error = i18n("Another startup rule controls zswap. Check tmpfiles.d.");
+        return rule;
+    }
+    const auto dir = QFileInfo(rule.path).path();
+    if (identity("/etc").isEmpty() || identity(dir).isEmpty() || QStorageInfo(dir).isReadOnly()) {
+        rule.error = unsafe;
+        return rule;
+    }
+    struct stat st {};
+    const bool exists = !lstat(QFile::encodeName(rule.path), &st);
+    if (exists ? (!S_ISREG(st.st_mode) || st.st_uid || st.st_gid || st.st_nlink != 1 || (st.st_mode & 07133))
+               : (!entry.isEmpty() || errno != ENOENT || lower)) {
+        rule.error = unsafe;
+        return rule;
+    }
+    if (exists) {
+        rule.mode = st.st_mode & 0777;
+        QFile file(rule.path);
+        if (!file.open(QIODevice::ReadOnly)) {
+            rule.error = unsafe;
+            return rule;
+        }
+        rule.original = file.readAll();
+        const auto lines = rule.original.split('\n');
+        for (qsizetype i = 0; i < lines.size(); ++i) {
+            // After a reset, insert before the preserved contents of the fixed file.
+            if (entry.isEmpty() || lines[i].trimmed() == entry.toUtf8()) {
+                rule.line = i;
+                break;
+            }
+        }
+        if (file.error() != QFile::NoError || rule.line < 0) {
+            rule.error = unsafe;
+            return rule;
+        }
+        rule.removable = !entry.isEmpty() && rule.path == defaultRule && !lower && rule.original == entry.toUtf8() + '\n';
+    }
+    const auto id = QString("%1:%2:%3:%4:%5:%6").arg(st.st_dev).arg(st.st_ino).arg(st.st_mode).arg(st.st_ctim.tv_sec)
+        .arg(st.st_ctim.tv_nsec).arg(compression);
+    const auto material = rule.path.toUtf8() + '\0' + id.toUtf8() + '\0' + rule.original + char(rule.value) + char(rule.removable);
+    rule.stamp = QString::fromLatin1(QCryptographicHash::hash(material, QCryptographicHash::Sha256).toHex());
+    return rule;
+}
+
+QByteArray ZswapBoot::updated(int setting) const
+{
+    if (line < 0 || value == -1)
+        return "w! " + zswapParameter.toUtf8() + " - - - - " + QByteArray::number(setting) + '\n' + original;
+    if (setting < 0 && removable)
+        return {};
+    auto lines = original.split('\n');
+    if (setting < 0)
+        lines.removeAt(line);
+    else {
+        auto &entry = lines[line];
+        const auto value = entry.simplified().split(' ').last();
+        entry.replace(entry.lastIndexOf(value), value.size(), QByteArray::number(setting));
+    }
+    return lines.join('\n');
 }
 
 bool canStopSwap(qint64 available, qint64 used)
@@ -180,6 +329,7 @@ Setup swapSetup(const Snapshot &s)
     result.filesystem = e.rootFs;
     result.available = s.memory.value("MemAvailable", -1);
     result.compression = e.compression;
+    result.zswap = e.zswap;
     const auto ram = s.memory.value("MemTotal", -1);
     const auto gib = ram > 0 ? 1 + (ram - 1) / GiB : 0;
     const auto reserve = qMax(2 * GiB, e.freeBytes / 10);
@@ -366,9 +516,13 @@ Setup swapSetup(const Snapshot &s)
         : configuredZram ? i18n("Configured but inactive. Check the zram manager before adding disk swap.")
         : e.zramSupport ? i18n("Kernel module loaded. Configure with your distribution’s zram manager.")
                         : i18n("No loaded zram module detected. Support is unknown."));
-    method(i18n("Disk cache (zswap)"), e.compression < 0 ? std::nullopt : std::optional(true),
-        e.compression < 0 ? i18n("Unavailable or inaccessible.")
-        : e.compression ? i18n("Enabled. Compresses pages before writing to swap.") : i18n("Available. Recommended with disk swap."));
+    const auto kernel = e.zswapOption();
+    const auto &rule = result.zswap;
+    const auto cacheDetail = e.compression < 0 ? (e.compressionError.isEmpty() ? i18n("Unknown") : e.compressionError)
+        : e.compression ? i18n("Enabled. Compresses pages before writing to swap.") : i18n("Available. Recommended with disk swap.");
+    const bool missing = e.compressionError == i18n("Unavailable");
+    method(i18n("Disk cache (zswap)"), missing || e.compression >= 0 ? std::optional(!missing) : std::nullopt,
+           cacheDetail + (kernel.isEmpty() ? QString() : "\n" + i18n("Kernel option at this boot: %1", kernel)));
     if (!excluded.isEmpty())
         method(i18n("Other swap"), {}, i18n("Managed elsewhere or status unknown") + "\n" + excluded.join(", "));
     int selected = 0;
@@ -381,6 +535,7 @@ Setup swapSetup(const Snapshot &s)
         }
     }
     result.view = {{"hibernation", sleep}, {"choices", choices}, {"methods", methods}, {"selected", selected}, {"active", active},
+                   {"zswap", QVariantMap{{"boot", rule.value}, {"stamp", rule.stamp}, {"error", rule.error}}},
                    {"zram", zram || configuredZram}, {"compression", e.compression}, {"block", block}, {"limit", result.limit}, {"protectAuto", protectAuto ? disks : 0},
                    {"ram", gib}, {"normal", qBound(2LL, (gib + 3) / 4, 8LL)}, {"sleep", gib + 1}};
     return result;

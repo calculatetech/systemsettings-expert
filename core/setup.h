@@ -4,9 +4,10 @@
 #pragma once
 
 #include <QVariantMap>
+#include "probe.h"
 
 struct Snapshot;
-struct Evidence;
+inline const QString zswapParameter = "/sys/module/zswap/parameters/enabled";
 
 struct Target {
     QString path, spec, stamp, number;
@@ -26,9 +27,11 @@ struct Setup {
     int limit = 0;
     QString filesystem;
     int compression = -1;
+    ZswapBoot zswap;
 };
 
 void probeSetup(Evidence &);
+ZswapBoot zswapBoot(int compression, const Reading &rules, const Reading &service);
 bool canStopSwap(qint64 available, qint64 used);
 Setup swapSetup(const Snapshot &);
 QByteArray startupTable(const Setup &, const Target &, bool boot, int priority);

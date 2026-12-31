@@ -27,6 +27,16 @@ struct Tpm {
     bool accessDenied = false, logDenied = false, banksDenied = false;
 };
 
+struct ZswapBoot {
+    int value = -1; // System default. An invalid or unknown rule is -2.
+    QString path, stamp, error;
+    QByteArray original;
+    qsizetype line = -1;
+    bool removable = false;
+    int mode = 0644;
+    QByteArray updated(int setting) const;
+};
+
 struct Evidence {
     Reading memory, swaps, blocks, fstab, crypttab, commandLine, initResume;
     Reading resume, offset, states, logind;
@@ -46,10 +56,13 @@ struct Evidence {
     QString rootFs, rootIdentity, newPath, newBacking, fileIssue;
     qint64 freeBytes = -1;
     int compression = -1;
+    QString compressionError;
+    ZswapBoot zswap;
     bool zramSupport = false, zramManaged = false;
     QByteArray fstabBytes;
 
     bool allowsAutomaticResume() const;
+    QString zswapOption() const;
 };
 
 struct Mapping {
@@ -71,6 +84,7 @@ public:
     explicit Probe(Purpose purpose = Storage) : purpose(purpose) {}
     static void readTpms(Evidence &e, const QString &root = {});
     static void readBootFlags(Evidence &e, const QString &root = {});
+    static void readZswap(Evidence &e);
     virtual ~Probe() = default;
     static Evidence activity();
     static int delayMinutes(const QString &duration);

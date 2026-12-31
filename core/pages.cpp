@@ -980,6 +980,19 @@ QStringList Sleep::grubArguments(const QString &text, QString &issue, const QStr
     return resumeArguments(words(grubCommandLines(text, issue, managed, true).first(), Syntax::Assignment));
 }
 
+QString Evidence::zswapOption() const
+{
+    static const QRegularExpression option(R"(^zswap\.enabled=(?i:0|1|y|n|on|off|yes|no)\z)");
+    QString result;
+    for (const auto &arg : words(commandLine.text, Syntax::Kernel)) {
+        if (arg == "--")
+            break;
+        if (option.match(arg).hasMatch())
+            result = arg;
+    }
+    return result;
+}
+
 QStringList Sleep::kernelArguments(const QString &line)
 {
     return resumeArguments(words(line, Syntax::Kernel));
