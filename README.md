@@ -1,6 +1,19 @@
 # Plasma System Extensions
 
-**Manage swap, hibernation and encrypted drives from KDE System Settings.** When memory runs low, Linux can move less-used data out of RAM. Open **Virtual Memory**, turn on **Enable swap** in the upper right, review the suggested storage and size, then choose **Apply**.
+**Manage swap, hibernation and encrypted drives from KDE System Settings.** See what your computer supports, change settings and check whether your drives are ready for automatic unlock.
+
+<p>
+  <a href="docs/screenshots/virtual-memory.png"><img src="docs/screenshots/virtual-memory.png" width="49%" alt="Virtual Memory showing available RAM and an active 18 GiB swap file"></a>
+  <a href="docs/screenshots/hibernation.png"><img src="docs/screenshots/hibernation.png" width="49%" alt="Hibernation showing a matching resume target and a two-hour delay after suspend"></a>
+  <a href="docs/screenshots/disk-encryption.png"><img src="docs/screenshots/disk-encryption.png" width="49%" alt="Disk Encryption showing an unlocked system drive and a locked backup drive"></a>
+  <a href="docs/screenshots/tpm.png"><img src="docs/screenshots/tpm.png" width="49%" alt="Trusted Platform Module showing why TPM unlock is available only for the backup drive"></a>
+</p>
+
+*Plasma 6 with example drives. Select a screenshot to see it at full size.*
+
+## Explore the settings
+
+When memory runs low, Linux can move less-used data out of RAM. Open **Virtual Memory**, turn on **Enable swap** in the upper right, review the suggested storage and size, then choose **Apply**.
 
 - **Overview** reuses an eligible swap area or offers a new file. You can adjust the file size and allow room for hibernation.
 - **Swap Methods** shows which options are available. Expand a row to find out why. A fully partitioned disk can still have space for a file.
