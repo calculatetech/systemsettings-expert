@@ -1028,6 +1028,21 @@ private Q_SLOTS:
         tabs->setProperty("currentIndex", 0);
         tabs->setProperty("currentIndex", 2);
         QVERIFY(!size->isEnabled() && !form->property("changed").toBool());
+        for (bool useSwitch : {false, true}) {
+            tabs->setProperty("currentIndex", 0);
+            QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+            QVERIFY(form->property("cache").toBool() && form->property("atBoot").toBool());
+            tabs->setProperty("currentIndex", 2);
+            if (useSwitch) {
+                QVERIFY(toggle->property("checked").toBool());
+                toggle->setProperty("checked", false);
+                QVERIFY(QMetaObject::invokeMethod(toggle.data(), "toggled"));
+            } else {
+                QVERIFY(QMetaObject::invokeMethod(action, "trigger"));
+            }
+            QVERIFY(!form->property("cache").toBool() && !form->property("atBoot").toBool());
+            QVERIFY(!size->isEnabled() && !form->property("changed").toBool() && !vm->needsSave());
+        }
         auto *area = form->findChild<QObject *>("swapArea");
         QVERIFY(area && QMetaObject::invokeMethod(area, "activated", Q_ARG(int, 0)));
         QVERIFY(size->isEnabled() && form->property("enabledNow").toBool());
@@ -1212,7 +1227,23 @@ private Q_SLOTS:
         QCOMPARE(rule.value, 0);
         const auto unrelated = QString("w /sys/module/zswap/parameters/compressor - - - - lzo");
         QCOMPARE(zswapBoot(1, {vendor + "1\n" + unrelated, {}}, service).value, 1);
+        const auto escaped = QStringLiteral(R"(w /run/example\x20file - - - - value)");
+        QCOMPARE(zswapBoot(1, {vendor + "1\n" + escaped, {}}, service).value, 1);
+        const auto withModule = [&](const QString &module) {
+            const auto line = QString("w /sys/module/%1/parameters/enabled - - - - 1").arg(module);
+            return zswapBoot(1, {vendor + "1\n" + line, {}}, service).value;
+        };
+        QCOMPARE(withModule("{foo,bar}"), 1);
+        QCOMPARE(withModule(R"({foo,\x62ar})"), 1);
+        QCOMPARE(withModule("{foo,{zswap,bar}}"), -2);
+        QCOMPARE(withModule("{foo,z*}"), -2);
+        QCOMPARE(withModule(R"({foo,\x7aswap})"), -2);
+        QCOMPARE(withModule("'[x ]'swap"), 1);
+        QCOMPARE(withModule("'[z ]'swap"), -2);
         for (const auto &extra : {writer + "0", QString("w- \"/sys/module/zswap/parameters/enabled\" - - - - 1"),
+                                  QStringLiteral(R"(w! "/sys/module/[z ]swap/parameters/enabled" - - - - 0)"),
+                                  QStringLiteral(R"(w! /sys/module/zswap/parameters/enable\x64 - - - - 0)"),
+                                  QString("w! /sys/module/zswap/parameters/enable{d,x} - - - - 0"),
                                   QString("w! '/sys/module/zswap/parameters/enable[d]' - - - - 0")}) {
             const auto conflict = zswapBoot(1, {vendor + "1\n" + unrelated + "\n" + extra, {}}, service);
             QCOMPARE(conflict.value, -2);
@@ -1229,7 +1260,14 @@ private Q_SLOTS:
         rule = zswapBoot(1, {{}, "Permission denied"}, service);
         QVERIFY(rule.stamp.isEmpty() && rule.error == "Permission denied");
         QCOMPARE(rule.value, -2);
-        QCOMPARE(rule.updated(1), QByteArray("w! /sys/module/zswap/parameters/enabled - - - - 1\n"));
+        const QByteArray row = "w! /sys/module/zswap/parameters/enabled - - - - 1\n";
+        QCOMPARE(rule.updated(1), "# Plasma System Extensions\n" + row);
+        rule.line = 0;
+        rule.value = -1;
+        QCOMPARE(rule.updated(1), row);
+        rule.value = 1;
+        rule.original = row;
+        QVERIFY(rule.updated(-1).isEmpty());
         rule.original = "# untouched\r\n\tw /sys/module/zswap/parameters/enabled - - - - invalid \r\nd /run/keep 0755";
         rule.line = 1;
         QCOMPARE(rule.updated(0), QByteArray(rule.original).replace("invalid", "0"));
@@ -1237,7 +1275,7 @@ private Q_SLOTS:
         rule.original = rule.updated(-1);
         rule.line = 0;
         rule.value = -1;
-        QCOMPARE(rule.updated(1), QByteArray("w! /sys/module/zswap/parameters/enabled - - - - 1\n") + rule.original);
+        QCOMPARE(rule.updated(1), row + rule.original);
 
         auto &e = source.data;
         const auto blocks = e.blocks.text;

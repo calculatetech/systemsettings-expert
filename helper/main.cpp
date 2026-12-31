@@ -21,6 +21,7 @@
 #include <QTimer>
 #include <QTemporaryDir>
 #include <algorithm>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/fs.h>
 #include <sys/stat.h>
@@ -58,14 +59,17 @@ ZswapBoot currentRule()
     return e.zswap;
 }
 
-bool replace(const QString &path, const QByteArray &bytes, const QByteArray &before = {}, const ZswapBoot *rule = nullptr)
+bool stageFile(QSaveFile &file, const QByteArray &bytes)
+{
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.flush();
+}
+
+bool replace(const QString &path, const QByteArray &bytes, const QByteArray &before = {})
 {
     QSaveFile file(path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(bytes) != bytes.size() || !file.flush()
+    if (!stageFile(file, bytes)
         || ((path == table || path == Sleep::policy) && QFileInfo::exists(path) && !preserveAttributes(path, file.handle()))
-        || (rule && (fchmod(file.handle(), rule->mode) || (rule->line >= 0 && !preserveAttributes(path, file.handle()))))
-        || fsync(file.handle()) || (path == table && !matches(table, before))
-        || (rule && currentRule().stamp != rule->stamp) || !file.commit())
+        || fsync(file.handle()) || (path == table && !matches(table, before)) || !file.commit())
         return false;
     return true;
 }
@@ -130,7 +134,56 @@ bool validExisting(const Target &target)
 // Keep the old boot files until both generators have succeeded.
 class BootUpdate
 {
-    struct Backup { QString path, saved; std::optional<QByteArray> expected; };
+    struct Backup {
+        QString path, saved;
+        std::optional<QByteArray> expected;
+        struct stat written {};
+        std::optional<QByteArray> label;
+
+        static std::optional<QByteArray> fileLabel(int fd)
+        {
+            constexpr char key[] = "security.selinux";
+            char attributes[sizeof(key)];
+            const auto length = flistxattr(fd, attributes, sizeof(attributes));
+            if (!length)
+                return QByteArray();
+            if (length != sizeof(key) || memcmp(attributes, key, sizeof(key)))
+                return std::nullopt;
+            char context[4096];
+            const auto n = fgetxattr(fd, key, context, sizeof(context));
+            if (n <= 0)
+                return std::nullopt;
+            return QByteArray(context, n);
+        }
+
+        bool prepareRule(QSaveFile &file, const ZswapBoot &rule, const QByteArray &data)
+        {
+            if (!stageFile(file, data))
+                return false;
+            const int fd = file.handle();
+            if (fchmod(fd, rule.mode) || (rule.line >= 0 && !preserveAttributes(path, fd)) || fstat(fd, &written))
+                return false;
+            // Check inherited attributes and record our own inode before publishing it.
+            label = fileLabel(fd);
+            return label && !written.st_uid && !written.st_gid && written.st_mode == (S_IFREG | mode_t(rule.mode)) && !fsync(fd);
+        }
+
+        bool unchanged() const
+        {
+            if (!expected)
+                return true;
+            struct stat st {};
+            if (lstat(QFile::encodeName(path), &st))
+                return errno == ENOENT && expected->isNull();
+            QFile file(path);
+            // A relabel can leave both contents and ctime unchanged.
+            return !expected->isNull() && S_ISREG(st.st_mode) && !st.st_uid && !st.st_gid && st.st_nlink == 1
+                && st.st_dev == written.st_dev && st.st_ino == written.st_ino && st.st_mode == written.st_mode
+                && st.st_ctim.tv_sec == written.st_ctim.tv_sec && st.st_ctim.tv_nsec == written.st_ctim.tv_nsec
+                && file.open(QIODevice::ReadOnly) && fileLabel(file.handle()) == label
+                && file.readAll() == *expected && file.error() == QFile::NoError;
+        }
+    };
     QList<Backup> backups;
 public:
     bool save(const QString &path)
@@ -156,21 +209,29 @@ public:
             return false;
         const bool remove = requested == -1 && rule.removable;
         const auto data = rule.updated(requested);
-        if (remove ? (currentRule().stamp != rule.stamp || !QFile::remove(rule.path))
-                   : !replace(rule.path, data, {}, &rule)) {
+        auto &backup = backups.last();
+        QSaveFile file(rule.path);
+        if ((!remove && !backup.prepareRule(file, rule, data)) || currentRule().stamp != rule.stamp
+            || !(remove ? QFile::remove(rule.path) : file.commit())) {
             backups.removeLast();
             return false;
         }
-        backups.last().expected = remove ? QByteArray() : data.isEmpty() ? QByteArray("") : data;
-        return remove ? !QFileInfo::exists(rule.path) : matches(rule.path, data);
+        backup.expected = remove ? QByteArray() : data.isEmpty() ? QByteArray("") : data;
+        if (!remove) {
+            // Linking the temporary file changes ctime.
+            struct stat st {};
+            if (lstat(QFile::encodeName(rule.path), &st))
+                return false;
+            backup.written.st_ctim = st.st_ctim;
+        }
+        return backup.unchanged();
     }
 
     bool restore()
     {
         bool ok = true;
         for (auto it = backups.crbegin(); it != backups.crend(); ++it) {
-            if (it->expected && (QFileInfo(it->path).isSymLink() || (it->expected->isNull()
-                    ? QFileInfo::exists(it->path) : !matches(it->path, *it->expected)))) {
+            if (!it->unchanged()) {
                 ok = false;
                 continue;
             }

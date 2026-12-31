@@ -183,13 +183,56 @@ bool tmpfilesRunsAtBoot(const QString &service)
 
 bool targetsZswap(const QString &line)
 {
-    const auto fields = line.simplified().remove('"').remove('\'').split(' ');
-    const auto &verb = fields.first();
+    // tmpfiles allows quoted fragments, including spaces inside a glob.
+    qsizetype i = 0;
+    const auto field = [&] {
+        while (i < line.size() && line.at(i).isSpace())
+            ++i;
+        QString value;
+        QChar quote;
+        for (; i < line.size(); ++i) {
+            const auto c = line.at(i);
+            if (c == '\\' && i + 1 < line.size()) {
+                value += c;
+                value += line.at(++i);
+            } else if (quote.isNull() && c.isSpace())
+                break;
+            else if (quote.isNull() && (c == '"' || c == '\''))
+                quote = c;
+            else if (c == quote)
+                quote = {};
+            else
+                value += c;
+        }
+        return value;
+    };
+    const auto verb = field();
     if (!verb.startsWith('w') && !verb.startsWith('F') && !(verb.startsWith('f') && verb.contains('+')) && !verb.contains('\\'))
         return false;
-    const auto target = fields.value(1);
-    // Escapes can spell the same path. Only a literal local rule is safe to edit.
-    return target.contains('\\') || fnmatch(QFile::encodeName(QDir::cleanPath(target)), QFile::encodeName(zswapParameter), FNM_PATHNAME) == 0;
+    auto target = field();
+    // tmpfiles decodes numeric escapes before it matches globs.
+    static const QRegularExpression numeric(R"(\\(x[\da-fA-F]{2}|u[\da-fA-F]{4}|U[\da-fA-F]{8}|[0-7]{3}))");
+    for (auto m = numeric.match(target); m.hasMatch(); m = numeric.match(target, m.capturedStart() + 1)) {
+        const auto code = m.capturedView(1);
+        const auto c = code.front().isDigit() ? code.toUInt(nullptr, 8) : code.mid(1).toUInt(nullptr, 16);
+        if (!c || c > 127)
+            break;
+        target.replace(m.capturedStart(), m.capturedLength(), QChar(ushort(c)));
+    }
+    if (target.contains('\\')) {
+        static const QRegularExpression pattern(R"([\\*?\[{])");
+        return zswapParameter.startsWith(QDir::cleanPath(target.left(target.indexOf(pattern))));
+    }
+    target = QDir::cleanPath(target);
+    if (target.contains('{')) {
+        // Match innermost brace alternatives without enumerating paths on disk.
+        auto pattern = QRegularExpression::wildcardToRegularExpression(target);
+        static const QRegularExpression group(R"(\\\{([^{}]*)\\\})");
+        for (auto m = group.match(pattern); m.hasMatch(); m = group.match(pattern))
+            pattern.replace(m.capturedStart(), m.capturedLength(), "(?:" + m.captured(1).replace(',', '|') + ')');
+        return QRegularExpression(pattern).match(zswapParameter).hasMatch();
+    }
+    return fnmatch(QFile::encodeName(target), QFile::encodeName(zswapParameter), FNM_PATHNAME) == 0;
 }
 }
 
@@ -203,23 +246,27 @@ ZswapBoot zswapBoot(int compression, const Reading &rules, const Reading &servic
     }
     const auto conflict = i18n("Check for conflicting zswap rules in tmpfiles.d.");
     const auto unsafe = i18n("Cannot safely edit the zswap startup rule. Check the file and its permissions in /etc/tmpfiles.d.");
+    // systemd can omit /dev/null masks from its listing. Only /run overrides vanish at boot.
+    const QDir runtime(lowerDirs.first());
+    for (const auto &name : runtime.entryList({"*.conf"}, QDir::Files | QDir::System | QDir::CaseSensitive)) {
+        const QFileInfo persistent(ruleDirectory + name);
+        if (persistent.exists() || persistent.isSymLink())
+            continue;
+        for (const auto &base : lowerDirs.mid(1)) {
+            QFile lower(base + name);
+            if (!lower.exists())
+                continue;
+            if (!lower.open(QIODevice::ReadOnly) || std::ranges::any_of(QString::fromUtf8(lower.readAll()).split('\n'), targetsZswap)
+                || lower.error() != QFile::NoError)
+                return {-2, {}, {}, conflict};
+            break;
+        }
+    }
     QString source, entry;
     for (const auto &raw : rules.text.split('\n')) {
         const auto line = raw.trimmed();
         if (line.startsWith("# /")) {
             source = line.mid(2);
-            // A runtime mask disappears at the next boot. Check the rule it would expose.
-            if (source.startsWith(lowerDirs.first())) {
-                for (const auto &base : lowerDirs.mid(1)) {
-                    QFile lower(base + QFileInfo(source).fileName());
-                    if (!lower.exists())
-                        continue;
-                    if (!lower.open(QIODevice::ReadOnly) || std::ranges::any_of(QString::fromUtf8(lower.readAll()).split('\n'), targetsZswap)
-                        || lower.error() != QFile::NoError)
-                        return {-2, {}, {}, conflict};
-                    break;
-                }
-            }
             continue;
         }
         if (!targetsZswap(line))
@@ -289,7 +336,8 @@ ZswapBoot zswapBoot(int compression, const Reading &rules, const Reading &servic
             rule.error = unsafe;
             return rule;
         }
-        rule.removable = !entry.isEmpty() && rule.path == defaultRule && !lower && rule.original == entry.toUtf8() + '\n';
+        rule.removable = rule.path == defaultRule && !lower && rule.mode == 0644 && rule.value >= 0
+            && rule.original == ZswapBoot().updated(rule.value);
     }
     const auto id = QString("%1:%2:%3:%4:%5:%6").arg(st.st_dev).arg(st.st_ino).arg(st.st_mode).arg(st.st_ctim.tv_sec)
         .arg(st.st_ctim.tv_nsec).arg(compression);
@@ -300,8 +348,10 @@ ZswapBoot zswapBoot(int compression, const Reading &rules, const Reading &servic
 
 QByteArray ZswapBoot::updated(int setting) const
 {
-    if (line < 0 || value == -1)
-        return "w! " + zswapParameter.toUtf8() + " - - - - " + QByteArray::number(setting) + '\n' + original;
+    if (line < 0 || value == -1) {
+        const auto row = "w! " + zswapParameter.toUtf8() + " - - - - " + QByteArray::number(setting) + '\n';
+        return line < 0 ? "# Plasma System Extensions\n" + row : row + original;
+    }
     if (setting < 0 && removable)
         return {};
     auto lines = original.split('\n');

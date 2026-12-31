@@ -89,8 +89,10 @@ A failed save displays a warning before the shell can close. If you used **Apply
 2. With a new file proposed, change only **Use zswap now**. Check the preview and choose **Apply**. Verify the live value changed and no file appeared. Change only **Zswap at startup**. Cancel authorization once. Your choices should stay on screen. Apply again and authorize. Check that the live value, active swap and `/etc/fstab` stayed the same.
 3. Check the effective rules with `systemd-tmpfiles --cat-config | grep -F /sys/module/zswap/parameters/enabled`. A new rule goes in `/etc/tmpfiles.d/90-plasma-zswap.conf`. Restart the guest. Verify the boot ID changed and the live value matches **On** or **Off**. Try the other setting, then **System default**. The last choice removes the override so the system’s own settings apply at the next boot.
 4. Try an existing root-owned rule under `/etc/tmpfiles.d` with a single `w` or `w!` entry for that same path. Use **Check as Administrator…** if the file is private. Correct an invalid value, return to **System default**, then select **On** again. Check that comments, unrelated entries, permissions and any mask over a distribution file survive. Change the rule outside the page before Apply and confirm the service refuses the stale edit.
-5. Try conflicting rules, a rule supplied by the distribution or a masked `systemd-tmpfiles-setup.service`. Startup editing should be unavailable. A temporary rule in `/run/tmpfiles.d` should show **Unknown** for startup. The live switch should still work.
-6. Select a swap area and change its priority and zswap together. Verify the service requires permission for both. Apply a resize separately.
+5. Try conflicting rules, a rule supplied by the distribution or a masked `systemd-tmpfiles-setup.service`. Startup editing should be unavailable. A temporary rule in `/run/tmpfiles.d` should show **Unknown** for startup. The live switch should still work. An unrelated rule with an escaped space in its path should leave startup editing available.
+6. Hide a distribution rule with a matching link to `/dev/null` in `/run/tmpfiles.d`. Because this link disappears at reboot, the page should block a competing startup rule. Move the link to `/etc/tmpfiles.d` and choose **Refresh**. With the distribution rule now permanently masked, you should be able to set zswap at startup.
+7. Select a swap area and change its priority and zswap together. Verify the service requires permission for both. Apply a resize separately.
+8. Repeat the startup test with an empty, private `90-plasma-zswap.conf` already in place. Applying **System default** should leave that file empty with its permissions and label intact. With no file in place, the service creates one with a `# Plasma System Extensions` header. Applying **System default** removes that file if it still matches the generated rule and masks no other file.
 
 ### Test resizing and hibernation
 
@@ -276,7 +278,11 @@ Plasma 6.3 uses `system-administration` for System and `security-privacy` for Se
 
 Two networkless Debian 13 guests ran systemd 257. One had an active swap file. The other had a read-only root with writable settings and no swap. In each guest, **On** and **Off** overrode the opposite kernel option after a reboot. **System default** restored the original behavior. Each check compared the boot ID, live kernel value, active swap and startup files.
 
-Other guest checks covered an existing private rule, a masked distribution rule, conflicting rules, a stale edit and denied authorization. When a combined change failed while saving `/etc/fstab`, the helper restored the prior zswap value and startup rule. These checks used test authorization rules. They did not exercise a desktop password prompt.
+Other guest checks covered an existing private rule, a masked distribution rule, conflicting rules, a stale edit and denied authorization. Debian 13 and Ubuntu 26.04 both preserved the permissions and labels of pre-existing empty files through repeated resets.
+
+On both systems the helper refused to save a rule that would inherit an unsupported access control list. It left the original file in place and the next save worked after the directory permissions changed.
+
+When a combined change failed while saving `/etc/fstab`, the helper restored the prior zswap value and startup rule. If an administrator changed the rule’s permissions, label or contents during the operation, the helper kept the later edit and the recovery journal. These checks used test authorization rules. They did not exercise a desktop password prompt.
 
 ### 1.0.0-rc.1
 

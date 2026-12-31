@@ -83,10 +83,11 @@ ColumnLayout {
     function toggle(on) {
         newFileOff = creating && !on
         enabledNow = on
-        if (!advanced || (creating && !on))
+        if (!advanced || newFileOff) {
             atBoot = on
-        if (!advanced && !explicitCache && dataSet.compression >= 0 && !dataSet.zram)
-            cache = on || dataSet.compression === 1
+            if (!explicitCache && dataSet.compression >= 0 && !dataSet.zram)
+                cache = on || dataSet.compression === 1
+        }
     }
     Component.onCompleted: selectArea(dataSet.selected || 0)
     onPendingChanged: kcm.needsSave = pending
