@@ -90,14 +90,18 @@ On a writable system use `sudo dnf install "$rpmfile"` or `sudo zypper install "
 
 ## Arch Linux and CachyOS
 
-Use a clean checkout. Install `base-devel`, inspect the [PKGBUILD](../packaging/PKGBUILD) and run [makepkg](https://man.archlinux.org/man/makepkg.8.en) as a regular user. The recipe builds from the surrounding checkout. Keep the file in its current directory.
+Install `base-devel` and inspect the [PKGBUILD](../packaging/PKGBUILD). Use a build path without spaces so Arch's default debug flags work. Choose which source to build.
+
+- **Release candidate** — Save the [raw PKGBUILD](https://raw.githubusercontent.com/calculatetech/systemsettings-expert/main/packaging/PKGBUILD) as `PKGBUILD` in an empty directory outside the checkout. Open a terminal there. The recipe downloads the release named in the file and checks its SHA-256 checksum.
+- **Local source** — From the repository root, run `cd packaging`. The recipe uses the surrounding checkout, including your local changes.
+
+Run [makepkg](https://man.archlinux.org/man/makepkg.8.en) as a regular user. The `-C` option clears the previous build's source directory. The `-f` option rebuilds the package even if the version is unchanged.
 
 ```sh
-cd packaging
-makepkg -si
+makepkg -Cfsi
 ```
 
-Upgrade with a fresh build using the same procedure. Remove it with `sudo pacman -R plasma-system-extensions`.
+To upgrade, download the new recipe or update your checkout and repeat the build. Remove the package with `sudo pacman -R plasma-system-extensions`.
 
 ## Image-based desktops
 
